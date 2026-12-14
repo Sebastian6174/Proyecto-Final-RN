@@ -1,0 +1,978 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[spanish,es-tabla,es-nodecimaldot]{babel}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+
+\graphicspath{{figuras/}}
+\captionsetup{font=small,labelfont=bf}
+
+\title{\textbf{Clasificación de texto en 20 Newsgroups con redes recurrentes y Transformer}\\[0.4em]
+\large Entrega 2 -- Proyecto de Redes Neuronales}
+\author{Juan Sebastian Sierra Cruz}
+\date{Noviembre de 2026}
+
+\begin{document}
+\maketitle
+
+% ---------------------------------------------------------------------------
+\begin{abstract}
+Se comparan siete arquitecturas de redes neuronales para clasificar los mensajes del corpus
+\emph{20 Newsgroups} en sus 20 grupos temáticos: una RNN simple, una LSTM y una GRU, cada una en dos
+variantes (representación por último estado oculto y por \emph{pooling} sobre todos los estados), y un
+codificador Transformer. Todos los modelos se entrenan desde cero sobre un tokenizador BPE propio de
+10\,000 subpalabras. Los hiperparámetros se ajustaron con una búsqueda secuencial (optimizador y tasa de
+aprendizaje; luego arquitectura), y las configuraciones ganadoras se compararon con validación cruzada
+estratificada de 5 \emph{folds} y una evaluación única sobre un conjunto de prueba reservado.
+Se realizaron dos experimentos. En el primero, con los mensajes completos (incluidos sus encabezados),
+la mejor variante fue una LSTM con \emph{pooling} media+máximo: $85{,}5 \pm 0{,}7\,\%$ en validación
+cruzada y $89{,}5\,\%$ en prueba. En el segundo se repitió una búsqueda más exhaustiva (más épocas, textos
+más largos, redes bidireccionales) \textbf{sin encabezados, firmas ni citas}, de modo que el modelo solo
+vea el contenido del mensaje. La mejor variante pasó a ser una RNN simple con atención, con
+$65{,}3 \pm 1{,}4\,\%$ en validación cruzada y $68{,}2\,\%$ en prueba. Un experimento de control con
+exactamente el mismo modelo y los mismos documentos, pero con los encabezados, alcanza $90{,}7\,\%$: los
+metadatos explican unos 22 puntos de exactitud. El mismo efecto aparece en el MLP sobre TF-IDF de la
+entrega anterior, que baja de $87{,}6\,\%$ a $69{,}2\,\%$ y, sin encabezados, supera a todas las redes
+recurrentes entrenadas desde cero. Como prueba final, un modelo preentrenado (RoBERTa) ajustado con el mismo
+protocolo alcanza $76{,}6 \pm 0{,}9\,\%$ en validación cruzada y $76{,}8\,\%$ en prueba, 8,6 puntos por
+encima del mejor modelo entrenado desde cero y con mejor F1 en las 20 clases: la escasez de datos, y no
+la arquitectura, era la principal limitación. En ambos experimentos, la forma de resumir la secuencia pesa
+más que el tipo de celda: el \emph{pooling} rescata a la RNN simple, que sin él no aprende.
+\end{abstract}
+
+% ---------------------------------------------------------------------------
+\section{Introducción}
+
+La clasificación de documentos es una tarea clásica de procesamiento de lenguaje natural en la que
+un texto de longitud variable debe asignarse a una categoría. Las redes recurrentes (RNN) procesan la
+secuencia token a token manteniendo un estado oculto, pero la versión simple sufre de gradientes que se
+desvanecen o explotan al retropropagar a través de muchos pasos \cite{bengio1994,pascanu2013}. Las celdas
+con compuertas, LSTM \cite{hochreiter1997} y GRU \cite{cho2014}, crean un camino aditivo por el que el
+gradiente fluye con menos degradación. El Transformer \cite{vaswani2017} prescinde de la recurrencia y
+relaciona todos los tokens entre sí mediante autoatención, lo que permite procesar la secuencia en
+paralelo.
+
+El objetivo de esta entrega es comparar estas familias de modelos de forma controlada sobre el mismo
+conjunto de datos, preprocesamiento y protocolo de entrenamiento, y estudiar el efecto de dos decisiones
+de diseño: el optimizador con su tasa de aprendizaje, y la manera de convertir la secuencia de estados
+ocultos en un único vector para el clasificador (último estado frente a \emph{pooling}).
+
+Los mensajes de \emph{20 Newsgroups} incluyen encabezados (remitente, asunto, organización), firmas y
+citas de otros mensajes. Estos metadatos pueden delatar el grupo sin que el modelo entienda el contenido,
+por lo que se realizaron dos experimentos con la misma metodología:
+\begin{itemize}
+  \item \textbf{Experimento 1 (con encabezados):} los mensajes completos, como en la entrega anterior
+        (MLP y red profunda sobre TF-IDF), con un presupuesto de 10 épocas y 128 tokens.
+  \item \textbf{Experimento 2 (sin encabezados):} solo el cuerpo del mensaje, con una búsqueda más
+        rigurosa (30 épocas, 256 tokens y una etapa adicional que prueba 512 tokens y redes
+        bidireccionales), seguido de un experimento de control que aísla el efecto de los metadatos.
+\end{itemize}
+Por último, sobre los mismos datos sin encabezados se ajusta un modelo preentrenado (RoBERTa), para medir
+cuánto de la brecha de los modelos entrenados desde cero se debe a la escasez de datos.
+
+El resto del documento se organiza así: la Sección~\ref{sec:datos} describe el conjunto de datos y su
+preprocesamiento; la Sección~\ref{sec:arquitecturas}, las arquitecturas; la
+Sección~\ref{sec:entrenamiento}, el protocolo de entrenamiento y el ajuste de hiperparámetros, comunes a
+ambos experimentos. La Sección~\ref{sec:resultados} presenta los resultados del experimento 1, la
+Sección~\ref{sec:sinheaders} los del experimento 2, la Sección~\ref{sec:impacto} cuantifica el impacto
+de los encabezados, la Sección~\ref{sec:roberta} presenta el ajuste de RoBERTa y la
+Sección~\ref{sec:conclusiones} resume las conclusiones.
+
+% ---------------------------------------------------------------------------
+\section{Conjunto de datos y preprocesamiento}\label{sec:datos}
+
+\subsection{20 Newsgroups}
+El corpus \emph{20 Newsgroups} \cite{lang1995} reúne 18\,846 mensajes en inglés publicados en 20 grupos
+de discusión de Usenet, con una distribución de clases aproximadamente balanceada. Varios grupos son
+temáticamente cercanos (por ejemplo, los cinco grupos \texttt{comp.*} sobre computación, o
+\texttt{alt.atheism}, \texttt{soc.religion.christian} y \texttt{talk.religion.misc}), lo que hace que una
+parte de los errores sea difícil de evitar. Se cargó con \texttt{fetch\_20newsgroups(subset='all')} de
+scikit-learn \cite{pedregosa2011} en dos versiones:
+\begin{itemize}
+  \item \textbf{Con encabezados} (experimento 1): el mensaje completo, incluidos los campos
+        \emph{From}, \emph{Subject}, \emph{Organization}, etc.
+  \item \textbf{Sin encabezados} (experimento 2): con \texttt{remove=('headers','footers','quotes')},
+        que elimina además las firmas y las líneas citadas de otros mensajes. Es la configuración que
+        la documentación de scikit-learn recomienda para evaluar clasificadores de forma realista.
+\end{itemize}
+Ambas versiones contienen los mismos documentos en el mismo orden, lo que se verificó comparando sus
+rutas de archivo.
+
+\subsection{Limpieza}
+A cada texto se le aplicó: conversión a minúsculas, eliminación de direcciones de correo, eliminación de
+todo carácter que no sea una letra \texttt{a--z} o un espacio, y colapso de espacios múltiples. No se
+eliminaron \emph{stopwords} ni se aplicó \emph{stemming}: con tokenización por subpalabras no son
+necesarios, y eliminar palabras como \emph{not} quita información a los modelos secuenciales.
+
+Sin encabezados, 538 mensajes quedan vacíos (solo contenían cita o firma) y se descartan, por lo que el
+experimento 2 trabaja con 18\,308 documentos. El filtro se aplica antes de la partición, de modo que el
+experimento de control con encabezados usa exactamente los mismos documentos.
+
+\subsection{Partición}
+Se separó primero un 15\,\% como conjunto de \textbf{prueba} y el 85\,\% restante (\texttt{dev}) se
+dividió en \textbf{entrenamiento} y \textbf{validación}. En el experimento 1 los tamaños son 2\,827
+(prueba), 16\,019 (\texttt{dev}), 13\,192 (entrenamiento) y 2\,827 (validación); en el experimento 2,
+2\,747, 15\,561, 12\,814 y 2\,747. Todas las particiones son estratificadas por clase y usan la semilla
+67. El conjunto de prueba no se usó en ninguna decisión: solo se evaluó una vez, al final.
+
+\subsection{Tokenización}
+Se entrenó un tokenizador propio BPE \cite{sennrich2016} con SentencePiece \cite{kudo2018}, con un
+vocabulario de 10\,000 subpalabras, \textbf{únicamente sobre el conjunto \texttt{dev}} para no filtrar
+información de prueba. Se prefirió a un tokenizador preentrenado (p.\,ej. el de BERT, con unas 30\,000
+entradas) porque los modelos se entrenan desde cero: un vocabulario mayor solo agregaría parámetros de
+\emph{embedding} para tokens que casi no aparecen en el corpus. Cada experimento entrena su propio
+tokenizador sobre su versión del texto. Los lotes se rellenan con el índice 0 (\emph{padding}).
+
+Cada documento se trunca a una longitud máxima. En el experimento 1 fue de 128 tokens, con lo que solo
+el 30\,\% de los mensajes con encabezados cabía completo (mediana de 190 tokens). En el experimento 2,
+sin encabezados, la mediana baja a 96 tokens (percentiles 25/75/90: 48, 188 y 374), y se usaron
+\textbf{256 tokens}, que cubren completo el 83\,\% de los mensajes (93\,\% con 512).
+
+% ---------------------------------------------------------------------------
+\section{Arquitecturas}\label{sec:arquitecturas}
+
+Todos los modelos comparten la misma entrada (embedding de dimensión 128 para los recurrentes) y la
+misma salida: \emph{dropout} seguido de una capa lineal a 20 clases. Lo que cambia es el codificador y
+la forma de resumir la secuencia.
+
+\subsection{Codificadores recurrentes}
+Sea $x_t$ el embedding del token $t$. La RNN simple actualiza $h_t = \tanh(W_x x_t + W_h h_{t-1} + b)$.
+La LSTM \cite{hochreiter1997} añade una celda de memoria $c_t$ controlada por compuertas de entrada,
+olvido y salida:
+\begin{align*}
+  i_t, f_t, o_t &= \sigma(W_{\{i,f,o\}} [x_t; h_{t-1}] + b_{\{i,f,o\}}), &
+  \tilde c_t &= \tanh(W_c [x_t; h_{t-1}] + b_c),\\
+  c_t &= f_t \odot c_{t-1} + i_t \odot \tilde c_t, &
+  h_t &= o_t \odot \tanh(c_t).
+\end{align*}
+La GRU \cite{cho2014} usa solo dos compuertas (\emph{reset} y \emph{update}) y no tiene celda separada,
+por lo que tiene unos $3/4$ de los parámetros de una LSTM del mismo tamaño.
+
+Las tres se implementaron en una sola clase parametrizada. Las secuencias se empaquetan
+(\texttt{pack\_padded\_sequence}) para que la red no procese el relleno; así, el último estado oculto
+$h_T$ corresponde al último token real de cada documento. El \emph{dropout} entre capas solo se aplica
+cuando hay más de una capa recurrente.
+
+\subsection{Representación de la secuencia}
+Se probaron tres formas de obtener el vector $z$ que recibe el clasificador:
+\begin{itemize}
+  \item \textbf{Último estado} (\texttt{last}): $z = h_T$ de la última capa.
+  \item \textbf{Media+máximo} (\texttt{meanmax}): $z = \big[\tfrac{1}{T}\sum_t h_t \,;\, \max_t h_t\big]$,
+        ignorando las posiciones de relleno.
+  \item \textbf{Atención} (\texttt{attention}) \cite{bahdanau2015}: un vector aprendido puntúa cada estado,
+        $a_t = \mathrm{softmax}_t(w^\top h_t)$, y $z = \sum_t a_t h_t$, con las posiciones de relleno
+        enmascaradas.
+\end{itemize}
+En adelante, \emph{RNN}, \emph{LSTM} y \emph{GRU} denotan la variante con último estado, y
+\emph{+pooling} la variante con media+máximo o atención (la que haya ganado en el ajuste).
+
+\subsection{Transformer}
+El codificador Transformer \cite{vaswani2017} suma al embedding de cada token un embedding de posición
+aprendido, aplica $L$ capas de autoatención multicabeza con red \emph{feed-forward} de dimensión
+$4\,d_{\text{model}}$, con normalización antes de cada subcapa (\emph{Pre-LN}), que entrena de forma más
+estable \cite{xiong2020}, y una normalización final. La atención ignora el relleno mediante una máscara,
+y el documento se resume con la media de los estados de los tokens reales.
+
+% ---------------------------------------------------------------------------
+\section{Entrenamiento y ajuste de hiperparámetros}\label{sec:entrenamiento}
+
+\subsection{Protocolo común}
+Todos los entrenamientos usan entropía cruzada con \emph{label smoothing} de 0,01 \cite{szegedy2016}
+(la validación usa la entropía cruzada sin suavizar), lotes de 64 documentos, un máximo de 10 épocas
+en el experimento 1 y de 30 en el experimento 2,
+recorte de la norma del gradiente a 1,0 \cite{pascanu2013}, reducción de la tasa de aprendizaje a la
+mitad cuando la pérdida de validación se estanca (\texttt{ReduceLROnPlateau}, paciencia 1) y
+\emph{early stopping} con paciencia 3 \cite{prechelt1998}. Se conservan los pesos de la época con menor
+pérdida de validación. El Transformer usa además un \emph{warmup} lineal de la tasa de aprendizaje
+durante la primera época. Cada corrida fija la misma semilla, de modo que todas las configuraciones
+parten de la misma inicialización y del mismo orden de lotes. Se usó PyTorch \cite{paszke2019} sobre GPU.
+
+\subsection{Búsqueda de hiperparámetros}
+Una búsqueda en rejilla completa habría requerido unas 330 corridas. Se usó en cambio una búsqueda
+\textbf{secuencial}, que supone una interacción débil entre los grupos de hiperparámetros:
+
+\begin{enumerate}
+  \item \textbf{Etapa 1 -- optimizador y tasa de aprendizaje.} Con la arquitectura fija (128 unidades,
+        1 capa, \emph{dropout} 0,2; Transformer con $d_{\text{model}}=128$, 4 cabezas y 2 capas) se probó
+        cada optimizador con su propio rango de tasa de aprendizaje, ya que SGD necesita valores mucho
+        mayores que Adam \cite{kingma2015}: Adam $\{10^{-3}, 3\cdot10^{-4}\}$, AdamW \cite{loshchilov2019}
+        $\{10^{-3}, 3\cdot10^{-4}\}$ con \emph{weight decay} $10^{-2}$, y SGD con momento 0,9
+        $\{0{,}1;\ 0{,}01\}$. Para el Transformer, solo Adam y AdamW con $\{5\cdot10^{-4}, 10^{-4}\}$.
+  \item \textbf{Etapa 2 -- arquitectura.} Con el optimizador ganador de cada modelo se recorrió la
+        rejilla de la Tabla~\ref{tab:rejilla}. Las variantes con \emph{pooling} heredan el optimizador y el
+        \emph{dropout} ganador de su modelo base.
+  \item \textbf{Etapa 3 -- confirmación.} Las siete configuraciones ganadoras se reentrenaron con
+        validación cruzada estratificada de 5 \emph{folds} sobre todo \texttt{dev}, con los mismos
+        \emph{folds} para todos los modelos (comparación pareada).
+\end{enumerate}
+
+\begin{table}[H]
+\centering
+\caption{Rejilla de la etapa 2 (8 combinaciones por variante).}
+\label{tab:rejilla}
+\small
+\begin{tabular}{@{}ll@{}}
+\toprule
+Modelo & Hiperparámetros \\
+\midrule
+RNN & oculto $\{64, 128\}$ $\times$ capas $\{1,2\}$ $\times$ \emph{dropout} $\{0{,}0;\ 0{,}3\}$\\
+RNN+pooling & oculto $\{64, 128\}$ $\times$ capas $\{1,2\}$ $\times$ pooling $\{$meanmax, attention$\}$\\
+LSTM / GRU & oculto $\{128, 256\}$ $\times$ capas $\{1,2\}$ $\times$ \emph{dropout} $\{0{,}2;\ 0{,}4\}$\\
+LSTM / GRU+pooling & oculto $\{128, 256\}$ $\times$ capas $\{1,2\}$ $\times$ pooling $\{$meanmax, attention$\}$\\
+Transformer & $d_{\text{model}}$ $\{64,128\}$ $\times$ cabezas $\{2,4\}$ $\times$ capas $\{2,4\}$, \emph{dropout} 0,1\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+En el experimento 1 se realizaron 113 entrenamientos (22 en la etapa 1, 56 en la etapa 2 y 35 en la
+validación cruzada), de entre 80 y 130 segundos cada uno en GPU. El experimento 2 añade una etapa de
+mejoras entre la 2 y la 3 (Sección~\ref{sec:sinheaders}).
+
+\subsection{Evaluación final}
+Cada variante queda con cinco modelos, uno por \emph{fold}. Sobre el conjunto de prueba se reporta la
+exactitud de cada uno (media $\pm$ desviación) y la de su \textbf{ensamble}, que promedia las
+probabilidades de los cinco modelos. La mejor variante se elige por la exactitud de validación cruzada,
+no por la de prueba.
+
+% ---------------------------------------------------------------------------
+\section{Experimento 1: resultados con encabezados}\label{sec:resultados}
+
+\subsection{Etapa 1: optimizador y tasa de aprendizaje}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{etapa1_optimizadores.png}
+\caption{Exactitud de validación de la etapa 1 para cada modelo y configuración de optimizador.}
+\label{fig:etapa1}
+\end{figure}
+
+La Figura~\ref{fig:etapa1} muestra tres patrones:
+\begin{itemize}
+  \item \textbf{La tasa de aprendizaje importa más que el optimizador.} Con Adam y AdamW, $10^{-3}$
+        supera ampliamente a $3\cdot10^{-4}$ en todos los modelos (p.\,ej. LSTM: 0,615 frente a 0,266):
+        con solo 10 épocas, la tasa baja no alcanza a converger. Adam y AdamW dan resultados casi
+        idénticos.
+  \item \textbf{SGD funciona solo con la tasa alta}, y con ella la GRU logra su mejor resultado (0,739).
+        SGD con 0,01 no aprende en 10 épocas en ningún modelo.
+  \item \textbf{La RNN simple no aprende} con ninguna configuración (máximo 0,178), lo que anticipa
+        el problema del gradiente a lo largo de 128 pasos.
+\end{itemize}
+Optimizadores ganadores: AdamW $10^{-3}$ (RNN), Adam $10^{-3}$ (LSTM), SGD $0{,}1$ (GRU) y Adam
+$5\cdot10^{-4}$ (Transformer). Como el mejor valor quedó en el borde superior del rango probado, es
+posible que tasas algo mayores rindan mejor.
+
+\subsection{Etapa 2: arquitectura y \emph{pooling}}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.78\textwidth]{etapa2_pooling.png}
+\caption{Mejor exactitud de validación de la etapa 2 por arquitectura y tipo de representación.}
+\label{fig:pooling}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\caption{Configuración ganadora de cada variante en la etapa 2 (exactitud sobre el conjunto de validación).}
+\label{tab:etapa2}
+\small
+\begin{tabular}{@{}llccccc@{}}
+\toprule
+Variante & Optimizador & Oculto / $d_{\text{model}}$ & Capas & \emph{Dropout} & Pooling & Exactitud\\
+\midrule
+RNN            & AdamW $10^{-3}$ & 64  & 2 & 0,0 & último    & 0,196\\
+RNN+pooling    & AdamW $10^{-3}$ & 128 & 2 & 0,0 & atención  & 0,814\\
+LSTM           & Adam $10^{-3}$  & 256 & 1 & 0,2 & último    & 0,666\\
+LSTM+pooling   & Adam $10^{-3}$  & 256 & 2 & 0,2 & media+máx & \textbf{0,872}\\
+GRU            & SGD $0{,}1$     & 128 & 1 & 0,2 & último    & 0,739\\
+GRU+pooling    & SGD $0{,}1$     & 256 & 2 & 0,2 & media+máx & 0,861\\
+Transformer    & Adam $5\cdot10^{-4}$ & 128 (2 cabezas) & 4 & 0,1 & media & 0,758\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+El \emph{pooling} es el factor con mayor efecto de todo el estudio (Figura~\ref{fig:pooling} y
+Tabla~\ref{tab:etapa2}):
+\begin{itemize}
+  \item En la \textbf{RNN simple} pasa de 0,196 a 0,814. Con el último estado, la red debe arrastrar
+        la información del inicio del documento a lo largo de hasta 128 pasos, y el gradiente se
+        desvanece. Con atención, cada estado intermedio llega directamente al clasificador, y el
+        gradiente no tiene que atravesar toda la secuencia.
+  \item En \textbf{LSTM} y \textbf{GRU} la mejora también es grande (+21 y +12 puntos): aunque las
+        compuertas mitigan el problema, el último estado sigue siendo un cuello de botella.
+  \item Con \emph{pooling}, más capacidad ayuda (256 unidades y 2 capas ganan en LSTM y GRU); con el
+        último estado, aumentar las capas o el \emph{dropout} empeora el resultado.
+  \item Media+máximo y atención rinden parecido en LSTM y GRU; la atención es claramente mejor en la
+        RNN simple.
+\end{itemize}
+
+En el Transformer, $d_{\text{model}}=64$ queda alrededor de 0,62--0,63 y $d_{\text{model}}=128$
+alrededor de 0,73--0,76; el número de cabezas y de capas tiene un efecto mucho menor que la dimensión
+del modelo.
+
+\subsection{Etapa 3: validación cruzada y prueba}
+
+\begin{table}[H]
+\centering
+\caption{Exactitud en validación cruzada (5 \emph{folds}) y en prueba, ordenada por validación cruzada.
+\emph{Por fold}: media $\pm$ desviación de los cinco modelos; \emph{ensamble}: promedio de sus probabilidades.}
+\label{tab:final}
+\small
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\multirow{2}{*}{Variante} & Validación cruzada & \multicolumn{3}{c}{Prueba}\\
+\cmidrule(lr){2-2}\cmidrule(l){3-5}
+ & Exactitud & Exactitud por \emph{fold} & Exactitud ensamble & F1 macro ensamble\\
+\midrule
+LSTM+media+máx    & $\mathbf{0{,}855 \pm 0{,}007}$ & $0{,}849 \pm 0{,}008$ & $\mathbf{0{,}895}$ & $\mathbf{0{,}895}$\\
+GRU+media+máx     & $0{,}848 \pm 0{,}005$ & $0{,}840 \pm 0{,}004$ & $0{,}891$ & $0{,}891$\\
+RNN+atención      & $0{,}791 \pm 0{,}010$ & $0{,}785 \pm 0{,}006$ & $0{,}851$ & $0{,}850$\\
+Transformer       & $0{,}744 \pm 0{,}010$ & $0{,}737 \pm 0{,}008$ & $0{,}786$ & $0{,}783$\\
+GRU               & $0{,}705 \pm 0{,}018$ & $0{,}703 \pm 0{,}014$ & $0{,}800$ & $0{,}797$\\
+LSTM              & $0{,}659 \pm 0{,}015$ & $0{,}658 \pm 0{,}019$ & $0{,}740$ & $0{,}725$\\
+RNN               & $0{,}179 \pm 0{,}015$ & $0{,}186 \pm 0{,}015$ & $0{,}208$ & $0{,}200$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{comparacion_cv_test.png}
+\caption{Exactitud de cada \emph{fold}, media $\pm$ desviación en validación cruzada y exactitud del
+ensamble en prueba. Marcador hueco: variante con \emph{pooling}.}
+\label{fig:comparacion}
+\end{figure}
+
+La Tabla~\ref{tab:final} y la Figura~\ref{fig:comparacion} confirman el orden de la etapa 2 con
+desviaciones estándar pequeñas (menores a 2 puntos):
+\begin{itemize}
+  \item \textbf{LSTM y GRU con \emph{pooling} son los mejores} y quedan prácticamente empatadas
+        (0,855 y 0,848); la diferencia es del orden de la desviación entre \emph{folds}.
+  \item \textbf{La exactitud de prueba por \emph{fold} es muy cercana a la de validación cruzada}
+        (diferencias menores a un punto): la selección de hiperparámetros no sobreajustó el conjunto de
+        validación, y la cifra de validación cruzada es un buen estimador del rendimiento real.
+  \item \textbf{El ensamble suma hasta 10 puntos} sobre el modelo individual promedio (4,6 en el mejor
+        modelo, 9,7 en la GRU sin \emph{pooling}). Una ganancia
+        tan grande indica que los modelos individuales tienen alta varianza: cada uno, entrenado solo
+        10 épocas, comete errores distintos que el promedio corrige.
+  \item \textbf{El Transformer entrenado desde cero} (0,744) supera a los recurrentes sin
+        \emph{pooling} pero queda 11 puntos por debajo de LSTM+pooling. Con unos 16\,000 documentos
+        y sin preentrenamiento, el sesgo inductivo secuencial de las redes recurrentes resulta ventajoso.
+\end{itemize}
+
+\subsection{Mejor modelo: curvas de aprendizaje y errores}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{curvas_aprendizaje.png}
+\caption{Curvas de aprendizaje de LSTM+media+máximo en los cinco \emph{folds}.}
+\label{fig:curvas}
+\end{figure}
+
+Las curvas de la Figura~\ref{fig:curvas} son muy consistentes entre \emph{folds}. La pérdida de
+validación sigue bajando hasta la época 8--10, y la mejor época fue la 10 en casi todas las corridas
+del estudio: el límite de 10 épocas, y no el \emph{early stopping}, determinó el final del
+entrenamiento. Al mismo tiempo, la brecha entre entrenamiento (0,93) y validación (0,86) empieza a
+crecer, así que más épocas darían una mejora moderada antes de que el sobreajuste domine.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.88\textwidth]{matriz_confusion.png}
+\caption{Matriz de confusión normalizada por clase real del ensamble LSTM+media+máximo en prueba.}
+\label{fig:confusion}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\caption{Confusiones más frecuentes del mejor modelo en prueba (proporción de la clase real).}
+\label{tab:confusiones}
+\small
+\begin{tabular}{@{}llc@{}}
+\toprule
+Clase real & Predicción & Proporción\\
+\midrule
+alt.atheism              & talk.religion.misc       & 0,083\\
+comp.sys.ibm.pc.hardware & comp.os.ms-windows.misc  & 0,082\\
+soc.religion.christian   & sci.med                  & 0,073\\
+comp.sys.mac.hardware    & comp.sys.ibm.pc.hardware & 0,062\\
+comp.graphics            & comp.windows.x           & 0,062\\
+comp.os.ms-windows.misc  & comp.graphics            & 0,054\\
+talk.religion.misc       & soc.religion.christian   & 0,053\\
+talk.politics.guns       & talk.politics.misc       & 0,051\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+La matriz de confusión (Figura~\ref{fig:confusion}) tiene una diagonal dominante, y los errores se
+concentran en grupos temáticamente vecinos (Tabla~\ref{tab:confusiones}): religión
+(\texttt{alt.atheism}, \texttt{talk.religion.misc}, \texttt{soc.religion.christian}), hardware y
+sistemas operativos (\texttt{comp.*}) y política (\texttt{talk.politics.*}). Muchos de estos mensajes
+tratan temas que pertenecen legítimamente a más de un grupo, por lo que una parte de estos errores es
+difícil de eliminar con cualquier modelo. La única confusión llamativa entre temas lejanos es
+\texttt{soc.religion.christian} $\rightarrow$ \texttt{sci.med}.
+
+\subsection{Limitaciones del experimento 1}
+\begin{itemize}
+  \item \textbf{Encabezados conservados.} Los campos \emph{From}, \emph{Subject} y \emph{Organization}
+        pueden identificar al autor o a su institución, y los autores suelen escribir en los mismos
+        grupos. Además, con la truncación a 128 tokens, una parte importante de la entrada son estos
+        encabezados. Las cifras son, por tanto, optimistas respecto a clasificar solo el contenido del
+        mensaje.
+  \item \textbf{Presupuesto de entrenamiento.} Casi todas las corridas alcanzaron su mejor resultado en
+        la última época permitida, de modo que la comparación refleja qué modelo aprende mejor
+        \emph{en 10 épocas}. En la etapa 1 esto también favorece a las tasas de aprendizaje altas.
+\end{itemize}
+Ambas limitaciones motivaron el experimento 2.
+
+% ---------------------------------------------------------------------------
+\section{Experimento 2: búsqueda sin encabezados}\label{sec:sinheaders}
+
+\subsection{Cambios respecto al experimento 1}
+La metodología es la misma (etapas 1 y 2 con las mismas rejillas, validación cruzada con 5
+\emph{folds} compartidos y evaluación única en prueba con ensamble), con estos cambios:
+\begin{itemize}
+  \item Texto \textbf{sin encabezados, firmas ni citas}, sin los 538 mensajes vacíos, y con un
+        tokenizador entrenado sobre esta versión.
+  \item \textbf{30 épocas} como máximo, para que la parada la decida el \emph{early stopping} y no el
+        presupuesto.
+  \item \textbf{256 tokens} de longitud máxima (Sección~\ref{sec:datos}).
+  \item Una \textbf{etapa de mejoras} entre la etapa 2 y la validación cruzada: sobre las dos mejores
+        variantes con \emph{pooling} de LSTM y GRU se probaron 512 tokens y codificadores
+        bidireccionales (cuya salida concatena los estados de ambos sentidos). Una variante mejorada
+        solo pasa a la validación cruzada si supera en validación a su versión de la etapa 2.
+\end{itemize}
+Se realizaron 129 entrenamientos (22 en la etapa 1, 56 en la etapa 2, 6 de mejoras, 40 de validación
+cruzada y 5 del control con encabezados), unas 7,5 horas de GPU en total.
+
+\subsection{Etapa 1: optimizador y tasa de aprendizaje}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{etapa1_optimizadores_sh.png}
+\caption{Experimento 2: exactitud de validación de la etapa 1 por modelo y configuración de optimizador.}
+\label{fig:etapa1sh}
+\end{figure}
+
+Con 30 épocas, la conclusión de la etapa 1 se mantiene (Figura~\ref{fig:etapa1sh}): $10^{-3}$ supera
+a $3\cdot10^{-4}$ en todos los recurrentes (LSTM: 0,585 frente a 0,387), y $5\cdot10^{-4}$ supera a
+$10^{-4}$ en el Transformer (0,536 frente a 0,482). Las tasas bajas agotan las 30 épocas sin haber
+convergido, así que el resultado no es un artefacto del presupuesto corto del experimento 1. SGD
+con 0,01 vuelve a fallar en todos los modelos, y SGD con 0,1 solo es competitivo en la GRU (0,545).
+La RNN simple con último estado tampoco aprende aquí (máximo 0,270). Optimizadores ganadores: AdamW
+$10^{-3}$ (RNN y GRU), Adam $10^{-3}$ (LSTM) y AdamW $5\cdot10^{-4}$ (Transformer).
+
+\subsection{Etapa 2: arquitectura y \emph{pooling}}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.78\textwidth]{etapa2_pooling_sh.png}
+\caption{Experimento 2: mejor exactitud de validación de la etapa 2 por arquitectura y tipo de representación.}
+\label{fig:poolingsh}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\caption{Experimento 2: configuración ganadora de cada variante en la etapa 2 (exactitud de validación).}
+\label{tab:etapa2sh}
+\small
+\begin{tabular}{@{}llccccc@{}}
+\toprule
+Variante & Optimizador & Oculto / $d_{\text{model}}$ & Capas & \emph{Dropout} & Pooling & Exactitud\\
+\midrule
+RNN            & AdamW $10^{-3}$ & 128 & 2 & 0,3 & último    & 0,204\\
+RNN+pooling    & AdamW $10^{-3}$ & 128 & 1 & 0,3 & atención  & \textbf{0,666}\\
+LSTM           & Adam $10^{-3}$  & 128 & 1 & 0,4 & último    & 0,608\\
+LSTM+pooling   & Adam $10^{-3}$  & 256 & 2 & 0,4 & atención  & 0,623\\
+GRU            & AdamW $10^{-3}$ & 128 & 2 & 0,4 & último    & 0,633\\
+GRU+pooling    & AdamW $10^{-3}$ & 256 & 1 & 0,4 & media+máx & 0,635\\
+Transformer    & AdamW $5\cdot10^{-4}$ & 128 (2 cabezas) & 2 & 0,1 & media & 0,553\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Comparando con la Tabla~\ref{tab:etapa2}:
+\begin{itemize}
+  \item \textbf{El \emph{pooling} sigue siendo imprescindible para la RNN simple} (de 0,204 a 0,666
+        con atención), por la misma razón que en el experimento 1: sin él, el gradiente debe
+        atravesar toda la secuencia.
+  \item \textbf{En LSTM y GRU su ventaja casi desaparece} (+1,5 y +0,1 puntos, frente a +21 y +12 con
+        encabezados). Una explicación plausible, que no se verificó directamente, es que con
+        encabezados la información más discriminante (asunto, organización) está al \emph{inicio} del
+        documento, y el último estado debe conservarla a lo largo de toda la secuencia; sin
+        encabezados, el contenido relevante está repartido en el texto y los mensajes son más cortos
+        (mediana de 96 tokens), por lo que el último estado ya resume bien el documento.
+  \item \textbf{El \emph{dropout} alto (0,4) gana en todas las variantes de LSTM y GRU}, frente a 0,2 en
+        el experimento 1: sin los atajos de los encabezados, la tarea es más difícil y los modelos
+        sobreajustan antes.
+\end{itemize}
+
+\subsection{Etapa de mejoras: longitud y bidireccionalidad}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{mejoras_sh.png}
+\caption{Exactitud de validación según longitud máxima y bidireccionalidad. La línea discontinua es la
+configuración de la etapa 2 (256 tokens, unidireccional).}
+\label{fig:mejoras}
+\end{figure}
+
+En la LSTM con atención, ambas mejoras suman (Figura~\ref{fig:mejoras}): la bidireccionalidad aporta
+2,6 puntos, los 512 tokens 2,8, y la combinación 3,3 (0,656). En la GRU con media+máximo ninguna
+combinación supera a la configuración original (0,635), de modo que solo la variante
+\emph{LSTM+atención bidireccional con 512 tokens} pasó a la validación cruzada como octava variante.
+Este resultado se basa en una sola partición de validación, así que la validación cruzada es la que
+confirma o descarta la mejora.
+
+\subsection{Validación cruzada y prueba}
+
+\begin{table}[H]
+\centering
+\caption{Experimento 2: exactitud en validación cruzada (5 \emph{folds}) y en prueba, ordenada por
+validación cruzada.}
+\label{tab:finalsh}
+\small
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\multirow{2}{*}{Variante} & Validación cruzada & \multicolumn{3}{c}{Prueba}\\
+\cmidrule(lr){2-2}\cmidrule(l){3-5}
+ & Exactitud & Exactitud por \emph{fold} & Exactitud ensamble & F1 macro ensamble\\
+\midrule
+RNN+atención                 & $\mathbf{0{,}653 \pm 0{,}014}$ & $\mathbf{0{,}650 \pm 0{,}017}$ & $\mathbf{0{,}682}$ & $\mathbf{0{,}663}$\\
+LSTM+atención bidir., 512    & $0{,}626 \pm 0{,}009$ & $0{,}623 \pm 0{,}011$ & $0{,}652$ & $0{,}628$\\
+GRU                          & $0{,}626 \pm 0{,}013$ & $0{,}623 \pm 0{,}008$ & $0{,}666$ & $0{,}644$\\
+LSTM+atención                & $0{,}618 \pm 0{,}013$ & $0{,}608 \pm 0{,}012$ & $0{,}649$ & $0{,}618$\\
+GRU+media+máx                & $0{,}605 \pm 0{,}016$ & $0{,}596 \pm 0{,}011$ & $0{,}632$ & $0{,}606$\\
+LSTM                         & $0{,}591 \pm 0{,}019$ & $0{,}588 \pm 0{,}018$ & $0{,}641$ & $0{,}621$\\
+Transformer                  & $0{,}558 \pm 0{,}011$ & $0{,}539 \pm 0{,}013$ & $0{,}572$ & $0{,}548$\\
+RNN                          & $0{,}164 \pm 0{,}010$ & $0{,}164 \pm 0{,}007$ & $0{,}182$ & $0{,}159$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{comparacion_cv_test_sh.png}
+\caption{Experimento 2: exactitud de cada \emph{fold}, media $\pm$ desviación en validación cruzada y
+exactitud del ensamble en prueba.}
+\label{fig:comparacionsh}
+\end{figure}
+
+De la Tabla~\ref{tab:finalsh} y la Figura~\ref{fig:comparacionsh}:
+\begin{itemize}
+  \item \textbf{La RNN simple con atención es la mejor variante}, 2,7 puntos por encima de la segunda,
+        una diferencia de unas dos desviaciones estándar entre \emph{folds}. Es la variante más pequeña
+        de las competitivas (128 unidades, una capa). Con la atención, la RNN ya no necesita compuertas
+        para propagar el gradiente, y su menor capacidad parece ventajosa en una tarea donde todos los
+        modelos sobreajustan.
+  \item \textbf{La mejora de la etapa anterior se reduce en validación cruzada}: la LSTM bidireccional
+        con 512 tokens supera a la LSTM+atención original en 0,8 puntos (frente a 3,3 en la partición
+        única) y apenas en 0,3 en el ensamble de prueba, a cambio del doble de tiempo de entrenamiento.
+        Elegir el máximo entre varias configuraciones sobre una sola partición sobreestima la ganancia.
+  \item \textbf{El orden entre LSTM y GRU con y sin \emph{pooling} se invierte}: la GRU con último
+        estado supera a su variante con media+máximo (0,626 frente a 0,605). Las diferencias de la
+        etapa 2 entre ambas (0,1 puntos) estaban dentro del ruido.
+  \item \textbf{La exactitud por \emph{fold} en prueba sigue siendo muy cercana a la de validación
+        cruzada} (menos de 2 puntos de diferencia), y \textbf{el ensamble suma entre 3 y 5 puntos}.
+  \item \textbf{El Transformer entrenado desde cero vuelve a quedar último} entre los modelos que
+        aprenden, ahora 9,5 puntos por debajo de la mejor variante.
+\end{itemize}
+
+\subsection{Mejor modelo: curvas de aprendizaje y errores}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{curvas_aprendizaje_sh.png}
+\caption{Curvas de aprendizaje de RNN+atención (experimento 2) en los cinco \emph{folds}.}
+\label{fig:curvassh}
+\end{figure}
+
+A diferencia del experimento 1, aquí el \emph{early stopping} sí determina el final del entrenamiento
+(Figura~\ref{fig:curvassh}): la pérdida de validación se estabiliza alrededor de 1,3 desde la época 14
+mientras la de entrenamiento sigue bajando, y la mejor época varía entre 13 y 21. La brecha final entre
+entrenamiento (0,82) y validación (0,67) muestra un sobreajuste claro, coherente con que el
+\emph{dropout} alto ganara en la etapa 2.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.88\textwidth]{matriz_confusion_sh.png}
+\caption{Matriz de confusión normalizada por clase real del ensamble RNN+atención en prueba (experimento 2).}
+\label{fig:confusionsh}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\caption{Experimento 2: confusiones más frecuentes del mejor modelo en prueba (proporción de la clase real).}
+\label{tab:confusionessh}
+\small
+\begin{tabular}{@{}llc@{}}
+\toprule
+Clase real & Predicción & Proporción\\
+\midrule
+talk.religion.misc       & soc.religion.christian   & 0,319\\
+talk.religion.misc       & alt.atheism              & 0,231\\
+alt.atheism              & soc.religion.christian   & 0,205\\
+comp.os.ms-windows.misc  & comp.sys.ibm.pc.hardware & 0,148\\
+talk.politics.guns       & talk.politics.misc       & 0,135\\
+comp.sys.mac.hardware    & comp.sys.ibm.pc.hardware & 0,129\\
+talk.politics.misc       & talk.politics.guns       & 0,124\\
+rec.motorcycles          & rec.autos                & 0,117\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Los errores se concentran en los mismos grupos temáticos que en el experimento 1 (religión,
+computación y política), pero con proporciones entre 2 y 4 veces mayores
+(Tabla~\ref{tab:confusionessh}). El caso extremo es \texttt{talk.religion.misc}: solo el 12\,\% de sus
+mensajes se clasifica bien (F1 de 0,20), y más de la mitad se asigna a los otros dos grupos de
+religión. Es la clase más pequeña y temáticamente se solapa con ambos; sin los encabezados, que
+identificaban el grupo o a sus participantes habituales, el contenido por sí solo no basta para
+distinguirla. Las clases con vocabulario propio, como \texttt{rec.sport.hockey} (F1 de 0,89),
+\texttt{comp.windows.x} (0,84) y \texttt{talk.politics.mideast} (0,81), siguen siendo fáciles.
+
+% ---------------------------------------------------------------------------
+\section{Impacto de los encabezados}\label{sec:impacto}
+
+\subsection{Experimento de control}
+Comparar las Tablas~\ref{tab:final} y~\ref{tab:finalsh} mezcla el efecto de los encabezados con el de
+los demás cambios (épocas, longitud, documentos descartados). Para aislarlo, la variante ganadora del
+experimento 2 (RNN+atención) se entrenó de nuevo con \textbf{exactamente la misma configuración, los
+mismos documentos, los mismos \emph{folds} y el mismo conjunto de prueba}, cambiando solo el texto de
+entrada por su versión con encabezados (y un tokenizador entrenado sobre ella).
+
+\begin{table}[H]
+\centering
+\caption{Experimento de control: RNN+atención con y sin encabezados, con todo lo demás igual.}
+\label{tab:control}
+\small
+\begin{tabular}{@{}lccc@{}}
+\toprule
+ & Sin encabezados & Con encabezados & Diferencia\\
+\midrule
+Validación cruzada              & $0{,}653 \pm 0{,}014$ & $0{,}877 \pm 0{,}005$ & $+22{,}4$\\
+Prueba, por \emph{fold}         & $0{,}650 \pm 0{,}017$ & $0{,}885 \pm 0{,}003$ & $+23{,}6$\\
+Prueba, ensamble                & $0{,}682$ & $0{,}907$ & $+22{,}5$\\
+F1 macro, ensamble              & $0{,}663$ & $0{,}905$ & $+24{,}2$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Los metadatos explican unos \textbf{22 puntos de exactitud} (Tabla~\ref{tab:control}), y además reducen
+la variabilidad entre \emph{folds} a la tercera parte. Con encabezados, esta variante alcanza un
+90,7\,\% en prueba, por encima del mejor modelo del experimento 1 (89,5\,\%); la diferencia es
+atribuible al mayor presupuesto (30 épocas y 256 tokens), aunque las particiones no son idénticas,
+pues el experimento 2 descarta los 538 mensajes vacíos.
+
+Hay que notar que \texttt{remove=('headers','footers','quotes')} elimina tres cosas: encabezados,
+firmas y citas de otros mensajes. El control mide el efecto conjunto; las citas, en particular,
+también contienen contenido temático, por lo que no toda la diferencia corresponde a ``atajos''.
+
+\subsection{Comparación con el MLP de la entrega anterior}
+El MLP de la entrega anterior (TF-IDF con 5\,000 términos, una capa oculta de 512 unidades, validación
+cruzada de 5 \emph{folds} sobre todo el corpus) se ejecutó de nuevo sin modificar el modelo ni su
+entrenamiento, cambiando solo el texto de entrada por la versión sin encabezados y descartando los
+mensajes vacíos.
+
+\begin{table}[H]
+\centering
+\caption{MLP sobre TF-IDF de la entrega anterior, con y sin encabezados (exactitud media $\pm$
+desviación en sus 5 \emph{folds}).}
+\label{tab:mlp}
+\small
+\begin{tabular}{@{}lccc@{}}
+\toprule
+ & Con encabezados & Sin encabezados & Diferencia\\
+\midrule
+MLP (TF-IDF)    & $0{,}876 \pm 0{,}006$ & $0{,}692 \pm 0{,}008$ & $-18{,}4$\\
+RNN+atención (control) & $0{,}877 \pm 0{,}005$ & $0{,}653 \pm 0{,}014$ & $-22{,}4$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+El MLP pierde 18,4 puntos al quitar los encabezados, una caída del mismo orden que la del control
+(Tabla~\ref{tab:mlp}), lo que confirma que la exactitud del 87\,\% de la entrega anterior se apoyaba en
+gran parte en los metadatos. El resultado más llamativo es que, \textbf{sin encabezados, el MLP sobre
+TF-IDF (69,2\,\%) supera a la mejor red recurrente (65,3\,\%)}, mientras que con encabezados ambos
+empataban (87,6 y 87,7\,\%). Una explicación coherente con el resto de los resultados es que esta tarea
+es esencialmente de \emph{tema}: la presencia de ciertas palabras importa más que su orden, y una bolsa
+de palabras ponderada por TF-IDF la captura directamente, sin necesidad de aprenderla. Las redes
+recurrentes, en cambio, deben aprender desde cero los embeddings y la composición de la secuencia con
+unos 15\,000 documentos, y sobreajustan (Figura~\ref{fig:curvassh}). Además, el MLP usa todo el
+documento, mientras que las redes recurrentes lo truncan a 256 tokens. Con encabezados, los atajos
+(asunto, organización) son tan fuertes que cualquiera de los dos enfoques los explota y la diferencia
+desaparece.
+
+Las cifras del MLP no son estrictamente comparables con las de este trabajo: su validación cruzada
+usa todo el corpus (no hay un conjunto de prueba aparte), la exactitud se toma en la última época y no en
+la mejor, y los \emph{folds} son distintos. Sí son comparables entre sí las dos filas del MLP, que solo
+difieren en el texto de entrada.
+
+% ---------------------------------------------------------------------------
+\section{Prueba final: ajuste de un modelo preentrenado (RoBERTa)}\label{sec:roberta}
+
+\subsection{Motivación y protocolo}
+Sin encabezados, todos los modelos entrenados desde cero quedan por debajo de una bolsa de palabras, y
+las curvas de aprendizaje muestran sobreajuste: con unos 15\,000 documentos, los modelos deben aprender
+desde cero el vocabulario, los embeddings y la composición del lenguaje. Para medir cuánto pesa esa
+escasez de datos, se ajustó (\emph{fine-tuning}) RoBERTa \cite{liu2019} en su versión \texttt{roberta-base}
+(125 M de parámetros). Es un codificador Transformer de la misma familia que el de la
+Sección~\ref{sec:arquitecturas}, pero mucho más grande y \textbf{preentrenado} con modelado de lenguaje
+enmascarado \cite{devlin2019} sobre unos 160 GB de texto en inglés. Se usó la biblioteca
+\emph{transformers} \cite{wolf2020}.
+
+El protocolo de evaluación es \textbf{el mismo} que el de las demás variantes del experimento 2: los
+mismos documentos sin encabezados, los mismos 5 \emph{folds} de \texttt{dev}, el mismo conjunto de
+prueba y el ensamble de los 5 modelos. Las diferencias son las que exige un modelo preentrenado:
+\begin{itemize}
+  \item \textbf{Texto original}, sin pasar a minúsculas ni quitar puntuación o números, porque así fue
+        preentrenado el modelo. Solo se colapsan los espacios.
+  \item \textbf{Tokenizador propio de RoBERTa} (BPE a nivel de bytes, 50\,265 entradas), con la misma
+        longitud máxima de 256 tokens. Con este tokenizador, la mediana es de 119 tokens por documento y
+        el 22\,\% de los documentos se trunca.
+  \item \textbf{Receta estándar de ajuste} \cite{liu2019,sun2019} en lugar de la búsqueda por etapas:
+        \begin{itemize}
+          \item AdamW con tasa de aprendizaje $2\cdot10^{-5}$ y \emph{weight decay} 0,01 (sin decaimiento en
+                sesgos y normalizaciones).
+          \item \emph{Warmup} lineal durante el 6\,\% de los pasos y decaimiento lineal posterior.
+          \item Lotes de 16 y recorte del gradiente a 1,0.
+          \item 4 épocas, conservando la de menor pérdida de validación.
+          \item Precisión mixta bf16.
+        \end{itemize}
+        Sobre la red preentrenada solo se agrega una cabeza de clasificación nueva para las 20 clases.
+\end{itemize}
+Cada \emph{fold} tardó unos 7 minutos en GPU, unos 35 minutos en total, frente a las 7,5 horas de la
+búsqueda completa de los modelos entrenados desde cero.
+
+\subsection{Resultados}
+
+\begin{table}[H]
+\centering
+\caption{RoBERTa frente a los modelos sin encabezados. Para el MLP, la exactitud es la de su propia
+validación cruzada de 5 \emph{folds} (Sección~\ref{sec:impacto}), por lo que no es estrictamente comparable.}
+\label{tab:roberta}
+\small
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\multirow{2}{*}{Modelo} & Validación cruzada & \multicolumn{3}{c}{Prueba}\\
+\cmidrule(lr){2-2}\cmidrule(l){3-5}
+ & Exactitud & Exactitud por \emph{fold} & Exactitud ensamble & F1 macro ensamble\\
+\midrule
+RoBERTa (preentrenado)          & $\mathbf{0{,}766 \pm 0{,}009}$ & $\mathbf{0{,}759 \pm 0{,}004}$ & $\mathbf{0{,}768}$ & $\mathbf{0{,}755}$\\
+RNN+atención (mejor desde cero) & $0{,}653 \pm 0{,}014$ & $0{,}650 \pm 0{,}017$ & $0{,}682$ & $0{,}663$\\
+Transformer desde cero          & $0{,}558 \pm 0{,}011$ & $0{,}539 \pm 0{,}013$ & $0{,}572$ & $0{,}548$\\
+MLP sobre TF-IDF                & $0{,}692 \pm 0{,}008$ & -- & -- & --\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.9\textwidth]{comparacion_roberta_sh.png}
+\caption{Exactitud del ensamble en prueba (barras) y media de validación cruzada (rombos) de todas las
+variantes sin encabezados, incluido RoBERTa.}
+\label{fig:roberta}
+\end{figure}
+
+De la Tabla~\ref{tab:roberta} y la Figura~\ref{fig:roberta}:
+\begin{itemize}
+  \item \textbf{RoBERTa es claramente el mejor modelo}: 11,3 puntos por encima de la mejor variante
+        desde cero en validación cruzada y 8,6 en el ensamble de prueba. También supera al MLP sobre
+        TF-IDF (7,4 puntos en validación cruzada, con la salvedad de que los protocolos son distintos).
+  \item \textbf{La limitación era la falta de datos, no la arquitectura.} RoBERTa es un Transformer, la
+        misma familia que quedó penúltima entre los modelos desde cero; con preentrenamiento supera a
+        esa versión por 21 puntos en validación cruzada.
+  \item \textbf{Es mucho más estable.} La desviación de la exactitud de prueba entre \emph{folds} baja de
+        1,7 a 0,4 puntos, y el ensamble solo suma 1 punto (entre 3 y 5 en los modelos desde cero): los
+        cinco modelos parten de los mismos pesos preentrenados y cometen errores parecidos.
+  \item \textbf{Converge en pocas épocas}: la mejor época fue la 3 en tres \emph{folds} y la 4 en los otros
+        dos. Que dos \emph{folds} mejoraran hasta la última época sugiere que una quinta época podría
+        aportar una mejora pequeña.
+\end{itemize}
+
+\subsection{Análisis por clase}
+RoBERTa mejora el F1 de \textbf{las 20 clases} respecto a la RNN con atención. Las mayores ganancias
+aparecen en grupos de tema general con vocabulario compartido: \texttt{talk.politics.misc} ($+18{,}5$
+puntos, de 0,49 a 0,67), \texttt{sci.med} ($+15{,}9$), \texttt{sci.space} ($+14{,}5$), \texttt{rec.motorcycles}
+($+14{,}4$) y \texttt{rec.autos} ($+13{,}6$). En ellos, distinguir el tema requiere entender el contenido y no
+solo detectar palabras clave. Las menores aparecen en clases que ya eran fáciles por su vocabulario
+propio: \texttt{comp.windows.x} ($+1{,}2$) y \texttt{rec.sport.hockey} ($+3{,}4$).
+
+\texttt{talk.religion.misc} sigue siendo la clase más difícil: su F1 sube de 0,20 a 0,29, pero solo
+recupera el 23\,\% de sus mensajes, y \texttt{alt.atheism} queda en 0,57. Que ni un modelo preentrenado
+logre separarlas indica que el solapamiento entre los tres grupos de religión está en el propio
+contenido de los mensajes, y no se debe a la falta de datos.
+
+Finalmente, RoBERTa sin encabezados (76,8\,\%) sigue por debajo de la RNN con atención \emph{con}
+encabezados (90,7\,\%, Tabla~\ref{tab:control}). Los metadatos aportan más información sobre el grupo
+que todo el conocimiento del idioma del modelo preentrenado; esto refuerza que las cifras con encabezados
+miden en buena parte la identificación del remitente o de su organización, y no la comprensión del texto.
+
+\subsection{Trabajo futuro}
+\begin{itemize}
+  \item \textbf{Ajustar mejor el modelo preentrenado}: una o dos épocas más, contexto de 512 tokens (el
+        22\,\% de los documentos se trunca), o un modelo mayor como \texttt{roberta-large}.
+  \item \textbf{Embeddings preentrenados} (p.\,ej. GloVe) para los modelos recurrentes, como punto
+        intermedio de bajo costo entre entrenar desde cero y ajustar un modelo completo.
+  \item \textbf{Más regularización} para los modelos desde cero, dado el sobreajuste observado:
+        \emph{dropout} mayor, \emph{dropout} sobre el embedding o \emph{weight decay} más alto.
+  \item \textbf{Separar el efecto de encabezados, firmas y citas} con un control por cada componente.
+\end{itemize}
+Un modelo preentrenado en español como BETO \cite{canete2020} no sería adecuado para este corpus, que
+está en inglés.
+
+% ---------------------------------------------------------------------------
+\section{Conclusiones}\label{sec:conclusiones}
+
+\begin{itemize}
+  \item \textbf{Los encabezados inflan la exactitud en unos 22 puntos.} Con ellos, la mejor variante
+        (LSTM con \emph{pooling} media+máximo) alcanzó $85{,}5 \pm 0{,}7\,\%$ en validación cruzada y
+        89,5\,\% en prueba. Sin ellos, la mejor (RNN simple con atención) alcanzó $65{,}3 \pm 1{,}4\,\%$
+        y 68,2\,\% en prueba, y el mismo modelo con encabezados llega a 90,7\,\%. El MLP de la entrega anterior muestra la misma caída
+        (de 87,6\,\% a 69,2\,\%).
+  \item \textbf{Sin encabezados, un MLP sobre TF-IDF supera a las redes recurrentes entrenadas desde
+        cero} (69,2\,\% frente a 65,3\,\%). Con pocos datos y una tarea de clasificación por tema, la
+        bolsa de palabras es una línea base difícil de superar sin conocimiento previo del lenguaje.
+  \item \textbf{El preentrenamiento resuelve la escasez de datos.} RoBERTa, ajustado con el mismo
+        protocolo, alcanza $76{,}6 \pm 0{,}9\,\%$ en validación cruzada y 76,8\,\% en prueba (F1 macro
+        0,755): 8,6 puntos más que el mejor modelo desde cero, con mejor F1 en las 20 clases, mayor
+        estabilidad entre \emph{folds} y una fracción del costo de la búsqueda. La confusión entre los
+        grupos de religión persiste, porque está en el propio contenido.
+  \item \textbf{La forma de resumir la secuencia importa más que el tipo de celda.} En ambos
+        experimentos, el \emph{pooling} con atención rescata a la RNN simple, que con el último estado
+        no supera el 27\,\% en ninguna configuración. En LSTM y GRU su ventaja es grande con encabezados
+        y casi nula sin ellos.
+  \item \textbf{La mejor arquitectura depende de los datos.} Con encabezados ganaron las celdas con
+        compuertas y mayor capacidad; sin ellos, la tarea es más difícil, todos los modelos sobreajustan
+        y la variante más pequeña de las competitivas (RNN con atención) fue la mejor.
+  \item El \textbf{Transformer entrenado desde cero} quedó por debajo de las redes recurrentes con
+        \emph{pooling} en ambos experimentos, con este volumen de datos; preentrenado, fue el mejor
+        modelo del estudio.
+  \item La \textbf{tasa de aprendizaje} fue más determinante que la elección entre Adam, AdamW o SGD,
+        y la conclusión se mantuvo al triplicar el número de épocas.
+  \item Las mejoras de bidireccionalidad y longitud, que en una sola partición parecían aportar 3
+        puntos, aportaron menos de 1 en validación cruzada: \textbf{las ganancias pequeñas deben
+        confirmarse con validación cruzada} antes de aceptarlas.
+  \item La cercanía entre la exactitud de validación cruzada y la de prueba, en ambos experimentos,
+        indica que el protocolo (búsqueda secuencial, validación cruzada y un conjunto de prueba
+        reservado) produjo estimaciones confiables del rendimiento.
+\end{itemize}
+
+% ---------------------------------------------------------------------------
+\begin{thebibliography}{99}
+
+\bibitem{bahdanau2015}
+D.~Bahdanau, K.~Cho y Y.~Bengio.
+\newblock Neural machine translation by jointly learning to align and translate.
+\newblock En \emph{International Conference on Learning Representations (ICLR)}, 2015.
+
+\bibitem{bengio1994}
+Y.~Bengio, P.~Simard y P.~Frasconi.
+\newblock Learning long-term dependencies with gradient descent is difficult.
+\newblock \emph{IEEE Transactions on Neural Networks}, 5(2):157--166, 1994.
+
+\bibitem{canete2020}
+J.~Cañete, G.~Chaperon, R.~Fuentes, J.-H.~Ho, H.~Kang y J.~Pérez.
+\newblock Spanish pre-trained BERT model and evaluation data.
+\newblock En \emph{PML4DC Workshop, ICLR}, 2020.
+
+\bibitem{cho2014}
+K.~Cho, B.~van Merriënboer, C.~Gulcehre, D.~Bahdanau, F.~Bougares, H.~Schwenk y Y.~Bengio.
+\newblock Learning phrase representations using RNN encoder-decoder for statistical machine translation.
+\newblock En \emph{Proceedings of EMNLP}, 2014.
+
+\bibitem{devlin2019}
+J.~Devlin, M.-W.~Chang, K.~Lee y K.~Toutanova.
+\newblock BERT: Pre-training of deep bidirectional transformers for language understanding.
+\newblock En \emph{Proceedings of NAACL-HLT}, 2019.
+
+\bibitem{hochreiter1997}
+S.~Hochreiter y J.~Schmidhuber.
+\newblock Long short-term memory.
+\newblock \emph{Neural Computation}, 9(8):1735--1780, 1997.
+
+\bibitem{kingma2015}
+D.~P.~Kingma y J.~Ba.
+\newblock Adam: A method for stochastic optimization.
+\newblock En \emph{International Conference on Learning Representations (ICLR)}, 2015.
+
+\bibitem{kudo2018}
+T.~Kudo y J.~Richardson.
+\newblock SentencePiece: A simple and language independent subword tokenizer and detokenizer for neural text processing.
+\newblock En \emph{Proceedings of EMNLP: System Demonstrations}, 2018.
+
+\bibitem{lang1995}
+K.~Lang.
+\newblock NewsWeeder: Learning to filter netnews.
+\newblock En \emph{Proceedings of the 12th International Conference on Machine Learning (ICML)}, 1995.
+
+\bibitem{liu2019}
+Y.~Liu, M.~Ott, N.~Goyal, J.~Du, M.~Joshi, D.~Chen, O.~Levy, M.~Lewis, L.~Zettlemoyer y V.~Stoyanov.
+\newblock RoBERTa: A robustly optimized BERT pretraining approach.
+\newblock \emph{arXiv:1907.11692}, 2019.
+
+\bibitem{loshchilov2019}
+I.~Loshchilov y F.~Hutter.
+\newblock Decoupled weight decay regularization.
+\newblock En \emph{International Conference on Learning Representations (ICLR)}, 2019.
+
+\bibitem{pascanu2013}
+R.~Pascanu, T.~Mikolov y Y.~Bengio.
+\newblock On the difficulty of training recurrent neural networks.
+\newblock En \emph{Proceedings of the 30th International Conference on Machine Learning (ICML)}, 2013.
+
+\bibitem{paszke2019}
+A.~Paszke \emph{et al.}
+\newblock PyTorch: An imperative style, high-performance deep learning library.
+\newblock En \emph{Advances in Neural Information Processing Systems (NeurIPS)}, 2019.
+
+\bibitem{pedregosa2011}
+F.~Pedregosa \emph{et al.}
+\newblock Scikit-learn: Machine learning in Python.
+\newblock \emph{Journal of Machine Learning Research}, 12:2825--2830, 2011.
+
+\bibitem{prechelt1998}
+L.~Prechelt.
+\newblock Early stopping -- but when?
+\newblock En \emph{Neural Networks: Tricks of the Trade}, Springer, 1998.
+
+\bibitem{sennrich2016}
+R.~Sennrich, B.~Haddow y A.~Birch.
+\newblock Neural machine translation of rare words with subword units.
+\newblock En \emph{Proceedings of ACL}, 2016.
+
+\bibitem{sun2019}
+C.~Sun, X.~Qiu, Y.~Xu y X.~Huang.
+\newblock How to fine-tune BERT for text classification?
+\newblock En \emph{China National Conference on Chinese Computational Linguistics (CCL)}, 2019.
+
+\bibitem{szegedy2016}
+C.~Szegedy, V.~Vanhoucke, S.~Ioffe, J.~Shlens y Z.~Wojna.
+\newblock Rethinking the Inception architecture for computer vision.
+\newblock En \emph{Proceedings of CVPR}, 2016.
+
+\bibitem{vaswani2017}
+A.~Vaswani, N.~Shazeer, N.~Parmar, J.~Uszkoreit, L.~Jones, A.~N.~Gomez, Ł.~Kaiser e I.~Polosukhin.
+\newblock Attention is all you need.
+\newblock En \emph{Advances in Neural Information Processing Systems (NeurIPS)}, 2017.
+
+\bibitem{wolf2020}
+T.~Wolf \emph{et al.}
+\newblock Transformers: State-of-the-art natural language processing.
+\newblock En \emph{Proceedings of EMNLP: System Demonstrations}, 2020.
+
+\bibitem{xiong2020}
+R.~Xiong, Y.~Yang, D.~He, K.~Zheng, S.~Zheng, C.~Xing, H.~Zhang, Y.~Lan, L.~Wang y T.-Y.~Liu.
+\newblock On layer normalization in the Transformer architecture.
+\newblock En \emph{Proceedings of the 37th International Conference on Machine Learning (ICML)}, 2020.
+
+\end{thebibliography}
+
+\end{document}

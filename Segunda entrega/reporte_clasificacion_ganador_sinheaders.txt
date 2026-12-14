@@ -1,0 +1,30 @@
+Mejor variante: rnn+attention
+CV accuracy: 0.6528 +/- 0.0135
+Test accuracy (ensamble): 0.6822
+
+                          precision    recall  f1-score   support
+
+             alt.atheism      0.486     0.436     0.459       117
+           comp.graphics      0.613     0.608     0.611       143
+ comp.os.ms-windows.misc      0.713     0.613     0.659       142
+comp.sys.ibm.pc.hardware      0.584     0.697     0.635       145
+   comp.sys.mac.hardware      0.708     0.698     0.703       139
+          comp.windows.x      0.858     0.823     0.840       147
+            misc.forsale      0.735     0.771     0.753       144
+               rec.autos      0.679     0.650     0.664       140
+         rec.motorcycles      0.681     0.634     0.657       145
+      rec.sport.baseball      0.785     0.818     0.801       143
+        rec.sport.hockey      0.902     0.884     0.893       146
+               sci.crypt      0.775     0.694     0.733       144
+         sci.electronics      0.537     0.611     0.571       144
+                 sci.med      0.637     0.806     0.712       144
+               sci.space      0.700     0.734     0.717       143
+  soc.religion.christian      0.627     0.829     0.714       146
+      talk.politics.guns      0.686     0.609     0.645       133
+   talk.politics.mideast      0.816     0.804     0.810       138
+      talk.politics.misc      0.467     0.504     0.485       113
+      talk.religion.misc      0.524     0.121     0.196        91
+
+                accuracy                          0.682      2747
+               macro avg      0.676     0.667     0.663      2747
+            weighted avg      0.683     0.682     0.676      2747
