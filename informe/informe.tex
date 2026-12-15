@@ -41,7 +41,7 @@ Período académico 2026-2\par
 {\bfseries Integrantes\par}
 \vspace{0.2cm}
 Daniel Andrade Reyes -- 202343792\par
-Juan Sebastian Sierra Cruz -- 2023436563\par
+Juan Sebastian Sierra Cruz -- 202343656\par
 Miguel Angel Castillo -- 202341975\par
 \vfill
 Diciembre de 2026\par
@@ -237,7 +237,7 @@ Una búsqueda en rejilla completa habría requerido unas 330 corridas. Se usó e
         cada optimizador con su propio rango de tasa de aprendizaje, ya que SGD necesita valores mucho
         mayores que Adam \cite{kingma2015}: Adam $\{10^{-3}, 3\cdot10^{-4}\}$, AdamW \cite{loshchilov2019}
         $\{10^{-3}, 3\cdot10^{-4}\}$ con \emph{weight decay} $10^{-2}$, y SGD con momento 0,9 y
-        \emph{weight decay} $10^{-4}$
+        \emph{weight decay} $10^{-4}$ y tasas
         $\{0{,}1;\ 0{,}01\}$. Para el Transformer, solo Adam y AdamW con $\{5\cdot10^{-4}, 10^{-4}\}$.
   \item \textbf{Etapa 2 -- arquitectura.} Con el optimizador ganador de cada modelo se recorrió la
         rejilla de la Tabla~\ref{tab:rejilla}. Las variantes con \emph{pooling} heredan el optimizador y el
@@ -584,7 +584,7 @@ RNN+atención                 & $\mathbf{0{,}653 \pm 0{,}014}$ & $\mathbf{0{,}65
 LSTM+atención bidir., 512    & $0{,}626 \pm 0{,}009$ & $0{,}623 \pm 0{,}011$ & $0{,}652$ & $0{,}628$\\
 GRU                          & $0{,}626 \pm 0{,}013$ & $0{,}623 \pm 0{,}008$ & $0{,}665$ & $0{,}644$\\
 LSTM+atención                & $0{,}618 \pm 0{,}013$ & $0{,}608 \pm 0{,}012$ & $0{,}649$ & $0{,}618$\\
-GRU+media+máx                & $0{,}605 \pm 0{,}016$ & $0{,}596 \pm 0{,}011$ & $0{,}632$ & $0{,}606$\\
+GRU+media+máx                & $0{,}605 \pm 0{,}015$ & $0{,}596 \pm 0{,}011$ & $0{,}632$ & $0{,}606$\\
 LSTM                         & $0{,}591 \pm 0{,}019$ & $0{,}588 \pm 0{,}018$ & $0{,}641$ & $0{,}621$\\
 Transformer                  & $0{,}559 \pm 0{,}011$ & $0{,}540 \pm 0{,}013$ & $0{,}571$ & $0{,}547$\\
 RNN                          & $0{,}164 \pm 0{,}010$ & $0{,}164 \pm 0{,}007$ & $0{,}182$ & $0{,}159$\\
