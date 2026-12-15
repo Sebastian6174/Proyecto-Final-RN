@@ -2,3 +2,6 @@
 /.venv/*
 
 __pycache__/
+
+# Pesos de RoBERTa para la demo (superan el límite de GitHub)
+**/roberta/pesos/

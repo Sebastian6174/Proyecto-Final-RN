@@ -17,8 +17,7 @@ distintas arquitecturas: un MLP y una red profunda sobre TF-IDF (primera entrega
 │   └── dnn.ipynb                  # Red neuronal profunda (DNN)
 ├── Segunda entrega/
 │   ├── Proyecto_Final_RNN.ipynb   # Notebook principal: RNN/LSTM/GRU, Transformer y RoBERTa
-│   ├── README.md                  # Cómo ejecutarlo (Colab + Drive o local)
-│   ├── demo/                      # Demo en Streamlit (app.py) con los modelos entrenados
+│   ├── demo/                      # Demo en Streamlit: app.py y arquitecturas.py
 │   ├── requirements.txt
 │   └── salidas/                   # Tablas, figuras, reportes, tokenizador y pesos, por experimento
 └── informe/
@@ -49,33 +48,152 @@ distintas arquitecturas: un MLP y una red profunda sobre TF-IDF (primera entrega
   el efecto de los metadatos.
 - **Prueba final:** *fine-tuning* de `roberta-base` con el mismo protocolo.
 
+- **Análisis adicionales:** líneas base sobre TF-IDF con el mismo protocolo, intervalos de confianza por
+  *bootstrap* y prueba de McNemar en el conjunto de prueba, y pesos de atención con y sin encabezados.
+
 ## Resultados principales
 
-| Modelo                              | Validación cruzada | Prueba (ensamble) |
-|-------------------------------------|-------------------:|------------------:|
-| LSTM + media/máximo (con encabezados) | 85,5 ± 0,7 %     | 89,5 %            |
-| RNN + atención (sin encabezados)    | 65,3 ± 1,4 %       | 68,2 %            |
-| RNN + atención, control con encabezados | —              | 90,7 %            |
-| MLP sobre TF-IDF (sin encabezados)  | 69,2 ± 0,8 %       | —                 |
-| RoBERTa (sin encabezados)           | 76,6 ± 0,9 %       | 76,8 %            |
+Sin encabezados (experimento 2, el principal), todos con los mismos *folds* y el mismo conjunto de prueba:
+
+| Modelo                     | Validación cruzada | Prueba (ensamble) | IC 95 % en prueba |
+|----------------------------|-------------------:|------------------:|------------------:|
+| **RoBERTa (preentrenado)** |   **76,1 ± 0,8 %** |        **76,6 %** |     75,0 – 78,2 % |
+| TF-IDF + MLP               |       71,3 ± 0,5 % |            71,2 % |     69,5 – 72,9 % |
+| TF-IDF + Naive Bayes       |       70,0 ± 0,9 % |            69,1 % |     67,3 – 70,8 % |
+| TF-IDF + regresión logística |     69,2 ± 0,4 % |            68,6 % |     66,9 – 70,3 % |
+| RNN + atención (mejor red desde cero) | 65,3 ± 1,4 % |     68,2 % |     66,5 – 69,9 % |
+| GRU                        |       62,6 ± 1,3 % |            66,5 % |     64,8 – 68,3 % |
+| Transformer desde cero     |       55,9 ± 1,1 % |            57,1 % |     55,2 – 58,9 % |
+
+Con encabezados:
+
+| Modelo                                     | Validación cruzada | Prueba (ensamble) |
+|--------------------------------------------|-------------------:|------------------:|
+| LSTM + media/máximo (experimento 1)        |       85,5 ± 0,7 % |            89,5 % |
+| RNN + atención (control del experimento 2) |       87,7 ± 0,5 % |            90,7 % |
 
 Conclusiones:
 
-- Los encabezados inflan la exactitud en unos 22 puntos: delatan el grupo sin que el modelo entienda
-  el contenido.
-- Sin encabezados, el MLP sobre TF-IDF supera a todas las redes recurrentes entrenadas desde cero.
-- El preentrenamiento (RoBERTa) supera en 8,6 puntos al mejor modelo desde cero: la principal
-  limitación era la escasez de datos, no la arquitectura.
+- Los encabezados inflan la exactitud en unos 22 puntos. El modelo se apoya en ellos: ocupan el 17 % de los
+  tokens y reciben el 40 % de la atención.
+- Sin encabezados, un MLP sobre TF-IDF supera a todas las redes entrenadas desde cero, con una diferencia
+  significativa.
+- El preentrenamiento (RoBERTa) supera en 8,4 puntos a la mejor red desde cero: la principal limitación era
+  la escasez de datos, no la arquitectura.
 - La forma de resumir la secuencia pesa más que el tipo de celda: la atención rescata a la RNN simple,
   que con el último estado no pasa del 27 %.
 
-El análisis completo está en [informe/informe.tex](informe/informe.tex).
+El análisis completo está en [informe/informe.tex](informe/informe.tex). Para compilarlo, sube
+`informe/informe_overleaf.zip` a Overleaf o usa `pdflatex` desde la carpeta `informe/`.
 
-## Cómo ejecutar
+## Cómo ejecutar el cuaderno
 
-El notebook de la segunda entrega se ejecutó en Google Colab con GPU, guardando todos los resultados
-en Google Drive. Para correrlo en local basta con poner `LOCAL = True` en su celda de configuración.
-Los detalles están en [Segunda entrega/README.md](Segunda%20entrega/README.md).
+Todo el código de la segunda entrega está en
+[Proyecto_Final_RNN.ipynb](Segunda%20entrega/Proyecto_Final_RNN.ipynb). **Los resultados se obtuvieron en
+Google Colab con GPU, guardando todo en Google Drive**; después se descargó la carpeta `salidas/` a este
+repositorio. También se puede correr en local cambiando una variable de la celda de configuración:
 
-Para compilar el informe, sube `informe/informe_overleaf.zip` a Overleaf o compila `informe.tex` con
-`pdflatex` desde la carpeta `informe/`.
+| `LOCAL` | Dónde corre | Dónde se guardan los resultados |
+|---|---|---|
+| `False` (por defecto) | Google Colab | En Drive, en `DRIVE_DIR/salidas/` |
+| `True` | Máquina local | Junto al cuaderno, en `salidas/` |
+
+### En Google Colab (`LOCAL = False`)
+
+1. Sube la carpeta `Segunda entrega` a Drive (al menos el cuaderno y la carpeta `demo/`; con `salidas/`, además,
+   no hay que volver a entrenar nada).
+2. Ajusta `DRIVE_DIR` a la ruta de esa carpeta. Por defecto es
+   `/content/drive/MyDrive/RN Proyecto Final/Segunda entrega`. **Si la ruta no existe, el cuaderno la crea** y
+   guarda ahí las salidas, pero la demo no encontrará la carpeta `demo/`.
+3. Abre el cuaderno en Colab, elige un entorno con GPU y ejecuta todo. La celda de configuración pide permiso
+   para montar Drive.
+
+Colab ya trae las librerías necesarias; la demo instala Streamlit si hace falta.
+
+### En local (`LOCAL = True`)
+
+```bash
+cd "Segunda entrega"
+python -m venv .venv
+# Windows: .venv\Scripts\activate   |   Linux/macOS: source .venv/bin/activate
+pip install -r requirements.txt
+pip install notebook
+jupyter notebook Proyecto_Final_RNN.ipynb
+```
+
+Se recomienda GPU (CUDA): sin ella funciona, pero la búsqueda completa tarda muchas horas.
+
+### Experimentos
+
+La variable `EXPERIMENTO`, en la misma celda, elige el experimento:
+
+| `EXPERIMENTO` | Texto | Épocas | Tokens | Además |
+|---|---|---:|---:|---|
+| `'sin_encabezados'` (principal) | Solo el cuerpo del mensaje | 30 | 256 | Etapa de mejoras, control con encabezados y RoBERTa |
+| `'con_encabezados'` | Mensaje completo | 10 | 128 | — |
+
+Los resultados de `con_encabezados` son los de su ejecución original: en `salidas/` están sus tablas y su
+tokenizador, pero no los pesos de los modelos.
+
+### Salidas
+
+```
+Segunda entrega/salidas/
+├── sin_encabezados/
+│   ├── tokenizador/   # BPE de 10 000 subpalabras, y el del control con encabezados
+│   ├── tablas/        # búsqueda, validación cruzada, prueba, control, RoBERTa, líneas base,
+│   │                  # incertidumbre y atención
+│   ├── reportes/      # reporte por clase de la mejor red desde cero y de RoBERTa
+│   ├── figuras/
+│   ├── modelos/       # pesos de los 5 folds de cada variante (.pt), curvas, predicciones en prueba
+│   │                  # (test_preds/), control_encabezados/ y demo_modelos.json (lo usa la demo)
+│   └── roberta/       # probabilidades en prueba y curvas por fold (sin los pesos)
+└── con_encabezados/   # tablas/ y tokenizador/
+```
+
+Todo resultado costoso se guarda apenas se calcula y **no se recalcula** si ya existe. Si Colab se desconecta,
+basta con ejecutar todo de nuevo. Para empezar desde cero, borra o renombra `salidas/<experimento>/`.
+
+## Demo (Streamlit)
+
+[demo/app.py](Segunda%20entrega/demo/app.py) es una interfaz web con los modelos ya entrenados. No necesita GPU
+ni claves. Por defecto compara los **3 mejores modelos** disponibles según la validación cruzada, y en los que
+usan atención resalta las palabras en las que se fijan. Tiene dos modos:
+
+| Modo | Qué hace | Modelos |
+|---|---|---|
+| Mensaje del conjunto de prueba | Muestra un mensaje real, su clase verdadera y si cada modelo acierta | RoBERTa y todos los entrenados desde cero |
+| Texto libre | Clasifica cualquier texto en inglés | Los entrenados desde cero |
+
+Los pesos ajustados de RoBERTa no se guardaron (unos 500 MB por *fold*). Por eso en el primer modo se muestran
+las predicciones que hizo en el cuaderno, leídas de `salidas/`, y en texto libre no aparece. El primer modo
+descarga 20 Newsgroups (14 MB) la primera vez.
+
+**Para abrirla basta con ejecutar la celda «Lanzar la demo»** del cuaderno. En local se abre en el navegador; en
+Colab, la celda muestra un enlace temporal de Cloudflare, sin cuenta. También se puede lanzar desde una terminal:
+
+```bash
+cd "Segunda entrega"
+pip install -r requirements.txt
+streamlit run demo/app.py
+```
+
+### Opcional: RoBERTa con texto libre
+
+La app usa RoBERTa en texto libre si encuentra pesos en `salidas/sin_encabezados/roberta/pesos/<nombre>/`. Para
+crearlos hay que volver a ajustar al menos un *fold* (unos 7 minutos en una GPU L4 de Colab). Con el cuaderno ya
+ejecutado hasta la sección de RoBERTa, en una celda nueva:
+
+```python
+idx_train, idx_val = folds[0]
+fold_train = DataLoader(Subset(dev_ds_rb, idx_train), batch_size=ROBERTA_BATCH, shuffle=True, collate_fn=roberta_collate)
+fold_val = DataLoader(IdsDataset([dev_ids_rb[i] for i in idx_val], [dev_labels_rb[i] for i in idx_val]),
+                      batch_size=2 * ROBERTA_BATCH, shuffle=False, collate_fn=roberta_collate)
+torch.manual_seed(SEED)
+model, _ = finetune_roberta(fold_train, fold_val)
+destino = os.path.join(ROBERTA_DIR, 'pesos', 'fold1')
+model.half().save_pretrained(destino)      # unos 250 MB
+rb_tokenizer.save_pretrained(destino)
+```
+
+Esos archivos superan el límite de 100 MB de GitHub, así que están excluidos del repositorio.

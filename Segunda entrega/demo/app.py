@@ -2,13 +2,22 @@
 
 Usa los modelos ya entrenados en el cuaderno (5 folds por variante, guardados en
 `salidas/<experimento>/modelos/`) y la descripción de las variantes en `modelos/demo_modelos.json`.
-No entrena nada ni necesita GPU, conexión ni claves.
+No entrena nada ni necesita GPU ni claves.
+
+Dos formas de uso:
+- Mensajes del conjunto de prueba: muestra la clase real y las predicciones de todos los modelos, incluido
+  RoBERTa. Los modelos desde cero predicen en el momento; de RoBERTa se leen las probabilidades que sus
+  5 folds dieron a esos mismos mensajes en el cuaderno (`roberta/fold*_test_probs.npy`), porque sus pesos
+  no se guardaron. La primera vez se descarga 20 Newsgroups (14 MB) si no está en el equipo.
+- Texto libre: RoBERTa solo aparece si hay pesos suyos en `roberta/pesos/<nombre>/`, en el formato de
+  `save_pretrained` (uno o varios modelos; se promedian).
 
 Se lanza desde la sección Demo del cuaderno o, a mano, desde la carpeta «Segunda entrega»:
     streamlit run demo/app.py
     streamlit run demo/app.py -- --salidas "<ruta a la carpeta salidas>"
 """
 import argparse
+import glob
 import html
 import json
 import os
@@ -58,6 +67,11 @@ EJEMPLOS = {
 }
 
 
+ROBERTA = 'roberta'
+ROBERTA_MAX_LEN = 256
+MODO_PRUEBA, MODO_LIBRE = 'Mensaje del conjunto de prueba', 'Texto libre'
+
+
 def experimentos_disponibles() -> list:
     if not os.path.isdir(SALIDAS):
         return []
@@ -96,6 +110,68 @@ def predecir(modelos: list, ids: list) -> np.ndarray:
     return torch.stack([F.softmax(m(x), dim=1) for m in modelos]).mean(dim=0)[0].numpy()
 
 
+@st.cache_data
+def resumen_roberta(experimento: str) -> dict | None:
+    # Métricas de RoBERTa con las mismas claves que las variantes de demo_modelos.json
+    ruta = os.path.join(SALIDAS, experimento, 'tablas', 'resultados_test_con_roberta.csv')
+    if not os.path.exists(ruta):
+        return None
+    tabla = pd.read_csv(ruta, index_col=0)
+    if ROBERTA not in tabla.index:
+        return None
+    return {'variant': ROBERTA, 'config': {}, **tabla.loc[ROBERTA].to_dict()}
+
+
+@st.cache_data(show_spinner='Cargando los mensajes de prueba...')
+def cargar_prueba(encabezados: bool) -> tuple:
+    # Misma partición que el cuaderno: se descartan los mensajes que quedan vacíos sin encabezados
+    # y se separa el 15 % estratificado con la semilla 67
+    from sklearn.datasets import fetch_20newsgroups
+    from sklearn.model_selection import train_test_split
+    sin = fetch_20newsgroups(subset='all', remove=('headers', 'footers', 'quotes'))
+    textos = fetch_20newsgroups(subset='all').data if encabezados else sin.data
+    validos = [i for i, t in enumerate(textos) if limpiar_texto(t)]
+    _, prueba = train_test_split(validos, test_size=0.15, shuffle=True, random_state=67,
+                                 stratify=sin.target[validos])
+    return [textos[i] for i in prueba], sin.target[prueba]
+
+
+@st.cache_data
+def probs_roberta_prueba(experimento: str, etiquetas: np.ndarray, exactitud: float) -> np.ndarray | None:
+    # Probabilidades del ensamble de RoBERTa en el conjunto de prueba, calculadas en el cuaderno
+    archivos = sorted(glob.glob(os.path.join(SALIDAS, experimento, 'roberta', 'fold*_test_probs.npy')))
+    if not archivos:
+        return None
+    probs = np.mean([np.load(a) for a in archivos], axis=0)
+    # Si la partición no fuera la misma del cuaderno, la exactitud no coincidiría con la reportada
+    if len(probs) != len(etiquetas) or abs((probs.argmax(axis=1) == etiquetas).mean() - exactitud) > 1e-6:
+        return None
+    return probs
+
+
+def pesos_roberta(experimento: str) -> list:
+    return sorted(os.path.dirname(c) for c in
+                  glob.glob(os.path.join(SALIDAS, experimento, 'roberta', 'pesos', '*', 'config.json')))
+
+
+@st.cache_resource(show_spinner='Cargando RoBERTa...')
+def cargar_roberta(carpetas: tuple) -> tuple:
+    from transformers import AutoModelForSequenceClassification, AutoTokenizer
+    modelos = [AutoModelForSequenceClassification.from_pretrained(c).float().eval() for c in carpetas]
+    return AutoTokenizer.from_pretrained(carpetas[0]), modelos
+
+
+def predecir_roberta(carpetas: list, texto: str) -> np.ndarray:
+    # RoBERTa recibe el texto original; solo se colapsan los espacios, como en el cuaderno
+    tokenizador, modelos = cargar_roberta(tuple(carpetas))
+    x = tokenizador(' '.join(texto.split()), truncation=True, max_length=ROBERTA_MAX_LEN, return_tensors='pt')
+    return torch.stack([F.softmax(m(**x).logits, dim=1) for m in modelos]).mean(dim=0)[0].numpy()
+
+
+def mensaje_al_azar(n: int):
+    st.session_state['numero'] = int(np.random.randint(1, n + 1))
+
+
 def resaltar(piezas: list, pesos: np.ndarray) -> str:
     # Tokens coloreados según su peso de atención (más oscuro = más atención)
     pesos = pesos / pesos.max()
@@ -110,7 +186,8 @@ def resaltar(piezas: list, pesos: np.ndarray) -> str:
 
 st.set_page_config(page_title='Clasificador de 20 Newsgroups', page_icon='📰', layout='wide')
 st.title('Clasificador de 20 Newsgroups')
-st.caption('Redes recurrentes y Transformer entrenados desde cero · Proyecto de Redes Neuronales')
+st.caption('Redes recurrentes y Transformer entrenados desde cero, y RoBERTa preentrenado · '
+           'Proyecto de Redes Neuronales')
 
 experimentos = experimentos_disponibles()
 if not experimentos:
@@ -123,10 +200,32 @@ with st.sidebar:
     experimento = st.selectbox('Experimento', experimentos,
                                format_func=lambda e: NOMBRES_EXPERIMENTO.get(e, e))
     info = cargar_info(experimento)
-    ranking = {m['variant']: m for m in info['modelos']}
+    clases = info['clases']
+    modo = st.radio('Qué clasificar', [MODO_PRUEBA, MODO_LIBRE])
+
+# --- Qué modelos se pueden usar en cada modo ---
+ranking = {m['variant']: m for m in info['modelos']}
+rb_info = resumen_roberta(experimento)
+rb_probs, rb_carpetas = None, []
+textos_prueba, etiquetas = None, None
+if modo == MODO_PRUEBA:
+    try:
+        textos_prueba, etiquetas = cargar_prueba(info['encabezados'])
+    except Exception as e:   # sin conexión y sin el corpus descargado
+        st.error(f'No se pudo cargar 20 Newsgroups ({e}). Usa el modo «{MODO_LIBRE}».')
+        st.stop()
+    if rb_info:
+        rb_probs = probs_roberta_prueba(experimento, etiquetas, rb_info['ens_test_acc'])
+elif rb_info:
+    rb_carpetas = pesos_roberta(experimento)
+if rb_probs is not None or rb_carpetas:
+    ranking[ROBERTA] = rb_info
+orden_cv = sorted(ranking, key=lambda v: ranking[v]['cv_mean'], reverse=True)
+
+with st.sidebar:
     variantes = st.multiselect(
-        'Variantes (ordenadas por validación cruzada)', list(ranking), default=list(ranking)[:3],
-        format_func=lambda v: f"{v} · CV {ranking[v]['cv_mean']:.1%}")
+        'Variantes (ordenadas por validación cruzada)', orden_cv, default=orden_cv[:3],
+        format_func=lambda v: f"{v} · CV {ranking[v]['cv_mean']:.1%}", key=f'variantes_{experimento}_{modo}')
     top_k = st.slider('Grupos a mostrar por modelo', 3, 10, 5)
     st.divider()
     st.markdown('Cada variante es el **ensamble de sus 5 modelos** de la validación cruzada. '
@@ -134,11 +233,35 @@ with st.sidebar:
     if info.get('encabezados'):
         st.warning('Estos modelos se entrenaron con los encabezados del mensaje (From, Subject, ...). '
                    'Con un texto sin encabezados rinden peor.')
-    st.caption('RoBERTa no está en la demo: sus pesos (unos 500 MB por fold) no se guardan.')
+    if rb_probs is not None:
+        st.caption('Las predicciones de **RoBERTa** son las que sus 5 modelos dieron a estos mensajes en el '
+                   'cuaderno: se leen del disco, no se calculan aquí. Las demás se calculan en el momento.')
+    elif rb_carpetas:
+        st.caption(f'**RoBERTa** usa los {len(rb_carpetas)} modelo(s) de `roberta/pesos/`. Las exactitudes que '
+                   'se muestran son las del ensamble de 5 folds del cuaderno.')
+    elif rb_info:
+        st.caption(f'**RoBERTa** (el mejor modelo, {rb_info["ens_test_acc"]:.1%} en prueba) no puede clasificar '
+                   f'texto libre porque sus pesos no se guardaron. Está disponible en «{MODO_PRUEBA}».')
 
-ejemplo = st.selectbox('Ejemplo', list(EJEMPLOS))
-texto = st.text_area('Texto en inglés', value=EJEMPLOS[ejemplo], height=150,
-                     placeholder='Escribe o pega aquí un mensaje en inglés...')
+# --- Texto a clasificar ---
+real, indice = None, None
+if modo == MODO_PRUEBA:
+    c1, c2, c3 = st.columns([3, 2, 1], vertical_alignment='bottom')
+    grupo = c1.selectbox('Clase real', ['Todas'] + clases)
+    posibles = np.arange(len(etiquetas)) if grupo == 'Todas' else np.where(etiquetas == clases.index(grupo))[0]
+    if st.session_state.setdefault('numero', 1) > len(posibles):
+        st.session_state['numero'] = 1
+    numero = c2.number_input(f'Mensaje (1 a {len(posibles)})', 1, len(posibles), key='numero')
+    c3.button('Al azar', on_click=mensaje_al_azar, args=(len(posibles),), width='stretch')
+    indice = int(posibles[numero - 1])
+    texto, real = textos_prueba[indice], clases[etiquetas[indice]]
+    with st.container(height=220):
+        st.text(texto.strip())
+    st.markdown(f'**Clase real:** {real}')
+else:
+    ejemplo = st.selectbox('Ejemplo', list(EJEMPLOS))
+    texto = st.text_area('Texto en inglés', value=EJEMPLOS[ejemplo], height=150,
+                         placeholder='Escribe o pega aquí un mensaje en inglés...')
 
 if not variantes:
     st.info('Elige al menos una variante en el panel lateral.')
@@ -153,19 +276,23 @@ if not limpio:
     st.warning('Después de la limpieza (solo letras a-z) el texto quedó vacío.')
     st.stop()
 
-clases = info['clases']
 resultados = {}
 columnas = st.columns(len(variantes))
 for col, variante in zip(columnas, variantes):
     v = ranking[variante]
-    ids = sp.encode(limpio)[:v['max_len']] or [1]
-    probs = predecir(cargar_variante(experimento, variante), ids)
+    if variante == ROBERTA:
+        ids = None
+        probs = rb_probs[indice] if modo == MODO_PRUEBA else predecir_roberta(rb_carpetas, texto)
+    else:
+        ids = sp.encode(limpio)[:v['max_len']] or [1]
+        probs = predecir(cargar_variante(experimento, variante), ids)
     resultados[variante] = (probs, ids)
     orden = probs.argsort()[::-1][:top_k]
     with col:
         st.subheader(variante)
         st.caption(f"CV {v['cv_mean']:.1%} ± {v['cv_std']:.1%} · prueba {v['ens_test_acc']:.1%}")
-        st.markdown(f'**Predicción:** {clases[orden[0]]} ({probs[orden[0]]:.1%})')
+        marca = '' if real is None else (' ✅' if clases[orden[0]] == real else ' ❌')
+        st.markdown(f'**Predicción:** {clases[orden[0]]} ({probs[orden[0]]:.1%}){marca}')
         tabla = pd.DataFrame({'Grupo': [clases[i] for i in orden], 'Probabilidad': probs[orden]})
         st.dataframe(tabla, hide_index=True, width='stretch',
                      column_config={'Probabilidad': st.column_config.ProgressColumn(
@@ -189,5 +316,7 @@ if con_atencion:
         st.caption('Promedio de los 5 folds. Cada tramo es una subpalabra del tokenizador; '
                    'el modelo ve el texto ya limpio (minúsculas, sin números ni puntuación).')
 
-with st.expander('Texto que recibe el modelo'):
+with st.expander('Texto que reciben los modelos desde cero'):
     st.code(limpio, language=None)
+    if ROBERTA in variantes:
+        st.caption('RoBERTa recibe el texto original, con mayúsculas, números y puntuación.')
