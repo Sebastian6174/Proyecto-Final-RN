@@ -17,9 +17,10 @@ distintas arquitecturas: un MLP y una red profunda sobre TF-IDF (primera entrega
 │   └── dnn.ipynb                  # Red neuronal profunda (DNN)
 ├── Segunda entrega/
 │   ├── Proyecto_Final_RNN.ipynb   # Notebook principal: RNN/LSTM/GRU, Transformer y RoBERTa
+│   ├── README.md                  # Cómo ejecutarlo (Colab + Drive o local)
+│   ├── demo/                      # Demo en Streamlit (app.py) con los modelos entrenados
 │   ├── requirements.txt
-│   ├── reporte_clasificacion_ganador_sinheaders.txt
-│   └── resultados/                # CSV de cada etapa, gráficas y tokenizador BPE entrenado
+│   └── salidas/                   # Tablas, figuras, reportes, tokenizador y pesos, por experimento
 └── informe/
     ├── informe.tex                # Informe en LaTeX
     ├── informe_overleaf.zip       # Proyecto listo para subir a Overleaf
@@ -72,22 +73,9 @@ El análisis completo está en [informe/informe.tex](informe/informe.tex).
 
 ## Cómo ejecutar
 
-El notebook principal se desarrolló en Google Colab con GPU, pero también corre localmente.
-
-```bash
-python -m venv .venv
-# Windows: .venv\Scripts\activate   |   Linux/macOS: source .venv/bin/activate
-pip install -r "Segunda entrega/requirements.txt"
-jupyter notebook "Segunda entrega/Proyecto_Final_RNN.ipynb"
-```
-
-- La variable `RUN_TAG` (`'sinheaders'` por defecto) elige el experimento y se usa como sufijo de
-  todos los archivos generados.
-- El notebook es reanudable: si encuentra los CSV de resultados (`resultados_busqueda_*.csv`,
-  `resultados_cv_*.csv`, …) o los pesos en `checkpoints_<RUN_TAG>/`, no vuelve a calcular esas
-  corridas.
-- Se recomienda una GPU: cada entrenamiento recurrente tarda entre 1 y 4 minutos en GPU, y la búsqueda
-  completa supone más de un centenar de corridas.
+El notebook de la segunda entrega se ejecutó en Google Colab con GPU, guardando todos los resultados
+en Google Drive. Para correrlo en local basta con poner `LOCAL = True` en su celda de configuración.
+Los detalles están en [Segunda entrega/README.md](Segunda%20entrega/README.md).
 
 Para compilar el informe, sube `informe/informe_overleaf.zip` a Overleaf o compila `informe.tex` con
 `pdflatex` desde la carpeta `informe/`.

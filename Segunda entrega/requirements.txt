@@ -7,3 +7,5 @@ seaborn
 nltk
 sentencepiece
 transformers
+scipy
+streamlit>=1.46

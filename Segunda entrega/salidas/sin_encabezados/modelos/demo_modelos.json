@@ -1,0 +1,210 @@
+{
+ "experimento": "sin_encabezados",
+ "encabezados": false,
+ "tokenizador": "tokenizador/tokenizer.model",
+ "vocab_size": 10000,
+ "embedding_dim": 128,
+ "n_classes": 20,
+ "clases": [
+  "alt.atheism",
+  "comp.graphics",
+  "comp.os.ms-windows.misc",
+  "comp.sys.ibm.pc.hardware",
+  "comp.sys.mac.hardware",
+  "comp.windows.x",
+  "misc.forsale",
+  "rec.autos",
+  "rec.motorcycles",
+  "rec.sport.baseball",
+  "rec.sport.hockey",
+  "sci.crypt",
+  "sci.electronics",
+  "sci.med",
+  "sci.space",
+  "soc.religion.christian",
+  "talk.politics.guns",
+  "talk.politics.mideast",
+  "talk.politics.misc",
+  "talk.religion.misc"
+ ],
+ "modelos": [
+  {
+   "variant": "rnn+attention",
+   "config": {
+    "model": "rnn",
+    "pooling": "attention",
+    "hidden_dim": 128.0,
+    "n_layers": 1,
+    "p_drop": 0.3
+   },
+   "max_len": 256,
+   "pesos": [
+    "rnn+attention_fold1.pt",
+    "rnn+attention_fold2.pt",
+    "rnn+attention_fold3.pt",
+    "rnn+attention_fold4.pt",
+    "rnn+attention_fold5.pt"
+   ],
+   "cv_mean": 0.65284904831468,
+   "cv_std": 0.013520995506287195,
+   "ens_test_acc": 0.6821987622861303,
+   "ens_test_f1_macro": 0.6629470616772515
+  },
+  {
+   "variant": "lstm+attention-bi-len512",
+   "config": {
+    "model": "lstm",
+    "pooling": "attention",
+    "hidden_dim": 256.0,
+    "n_layers": 2,
+    "p_drop": 0.4,
+    "bidirectional": 1.0
+   },
+   "max_len": 512,
+   "pesos": [
+    "lstm+attention-bi-len512_fold1.pt",
+    "lstm+attention-bi-len512_fold2.pt",
+    "lstm+attention-bi-len512_fold3.pt",
+    "lstm+attention-bi-len512_fold4.pt",
+    "lstm+attention-bi-len512_fold5.pt"
+   ],
+   "cv_mean": 0.6262456883274963,
+   "cv_std": 0.009391697888481631,
+   "ens_test_acc": 0.6523480160174736,
+   "ens_test_f1_macro": 0.6279103402877491
+  },
+  {
+   "variant": "gru",
+   "config": {
+    "model": "gru",
+    "pooling": "last",
+    "hidden_dim": 128.0,
+    "n_layers": 2,
+    "p_drop": 0.4
+   },
+   "max_len": 256,
+   "pesos": [
+    "gru_fold1.pt",
+    "gru_fold2.pt",
+    "gru_fold3.pt",
+    "gru_fold4.pt",
+    "gru_fold5.pt"
+   ],
+   "cv_mean": 0.6261169884644955,
+   "cv_std": 0.012603815243815172,
+   "ens_test_acc": 0.6654532216963961,
+   "ens_test_f1_macro": 0.6443325107418509
+  },
+  {
+   "variant": "lstm+attention",
+   "config": {
+    "model": "lstm",
+    "pooling": "attention",
+    "hidden_dim": 256.0,
+    "n_layers": 2,
+    "p_drop": 0.4
+   },
+   "max_len": 256,
+   "pesos": [
+    "lstm+attention_fold1.pt",
+    "lstm+attention_fold2.pt",
+    "lstm+attention_fold3.pt",
+    "lstm+attention_fold4.pt",
+    "lstm+attention_fold5.pt"
+   ],
+   "cv_mean": 0.617762191390776,
+   "cv_std": 0.013252060819384582,
+   "ens_test_acc": 0.6494357480888242,
+   "ens_test_f1_macro": 0.617548077382992
+  },
+  {
+   "variant": "gru+meanmax",
+   "config": {
+    "model": "gru",
+    "pooling": "meanmax",
+    "hidden_dim": 256.0,
+    "n_layers": 1,
+    "p_drop": 0.4
+   },
+   "max_len": 256,
+   "pesos": [
+    "gru+meanmax_fold1.pt",
+    "gru+meanmax_fold2.pt",
+    "gru+meanmax_fold3.pt",
+    "gru+meanmax_fold4.pt",
+    "gru+meanmax_fold5.pt"
+   ],
+   "cv_mean": 0.6053601820708745,
+   "cv_std": 0.015454275332271712,
+   "ens_test_acc": 0.6315981070258464,
+   "ens_test_f1_macro": 0.6058006510380278
+  },
+  {
+   "variant": "lstm",
+   "config": {
+    "model": "lstm",
+    "pooling": "last",
+    "hidden_dim": 128.0,
+    "n_layers": 1,
+    "p_drop": 0.4
+   },
+   "max_len": 256,
+   "pesos": [
+    "lstm_fold1.pt",
+    "lstm_fold2.pt",
+    "lstm_fold3.pt",
+    "lstm_fold4.pt",
+    "lstm_fold5.pt"
+   ],
+   "cv_mean": 0.5905133708298478,
+   "cv_std": 0.01889124956143355,
+   "ens_test_acc": 0.6414270112850382,
+   "ens_test_f1_macro": 0.6206054738185628
+  },
+  {
+   "variant": "transformer",
+   "config": {
+    "model": "transformer",
+    "pooling": "mean",
+    "n_layers": 2,
+    "p_drop": 0.1,
+    "d_model": 128.0,
+    "nhead": 2.0
+   },
+   "max_len": 256,
+   "pesos": [
+    "transformer_fold1.pt",
+    "transformer_fold2.pt",
+    "transformer_fold3.pt",
+    "transformer_fold4.pt",
+    "transformer_fold5.pt"
+   ],
+   "cv_mean": 0.5587046443432756,
+   "cv_std": 0.01063429042181324,
+   "ens_test_acc": 0.5708045140152894,
+   "ens_test_f1_macro": 0.5472860687600725
+  },
+  {
+   "variant": "rnn",
+   "config": {
+    "model": "rnn",
+    "pooling": "last",
+    "hidden_dim": 128.0,
+    "n_layers": 2,
+    "p_drop": 0.3
+   },
+   "max_len": 256,
+   "pesos": [
+    "rnn_fold1.pt",
+    "rnn_fold2.pt",
+    "rnn_fold3.pt",
+    "rnn_fold4.pt",
+    "rnn_fold5.pt"
+   ],
+   "cv_mean": 0.1638079634536982,
+   "cv_std": 0.010140289244167645,
+   "ens_test_acc": 0.18201674554058975,
+   "ens_test_f1_macro": 0.15940030232781083
+  }
+ ]
+}

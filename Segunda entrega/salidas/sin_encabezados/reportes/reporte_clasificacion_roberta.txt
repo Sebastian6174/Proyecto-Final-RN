@@ -1,0 +1,29 @@
+RoBERTa (roberta-base) - CV accuracy: 0.7614 +/- 0.0082
+Test accuracy (ensamble): 0.7659
+
+                          precision    recall  f1-score   support
+
+             alt.atheism      0.547     0.641     0.591       117
+           comp.graphics      0.746     0.720     0.733       143
+ comp.os.ms-windows.misc      0.617     0.725     0.667       142
+comp.sys.ibm.pc.hardware      0.656     0.710     0.682       145
+   comp.sys.mac.hardware      0.740     0.777     0.758       139
+          comp.windows.x      0.876     0.816     0.845       147
+            misc.forsale      0.816     0.861     0.838       144
+               rec.autos      0.855     0.757     0.803       140
+         rec.motorcycles      0.776     0.834     0.804       145
+      rec.sport.baseball      0.904     0.853     0.878       143
+        rec.sport.hockey      0.912     0.918     0.915       146
+               sci.crypt      0.827     0.764     0.794       144
+         sci.electronics      0.689     0.646     0.667       144
+                 sci.med      0.863     0.875     0.869       144
+               sci.space      0.826     0.860     0.842       143
+  soc.religion.christian      0.812     0.829     0.820       146
+      talk.politics.guns      0.724     0.729     0.727       133
+   talk.politics.mideast      0.801     0.877     0.837       138
+      talk.politics.misc      0.695     0.646     0.670       113
+      talk.religion.misc      0.429     0.231     0.300        91
+
+                accuracy                          0.766      2747
+               macro avg      0.755     0.754     0.752      2747
+            weighted avg      0.765     0.766     0.763      2747
